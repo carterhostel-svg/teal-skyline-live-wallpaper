@@ -20,7 +20,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.sqrt
 
-/** Teal Skyline coupe: 18 depth layers from the web page, shifted by phone tilt (left/right). */
+/** Teal Skyline coupe in full-screen 9:16 portrait: 18 depth layers shifted by phone tilt (left/right). */
 class SkylineWallpaper : WallpaperService() {
     override fun onCreateEngine(): Engine = SkyEngine()
 
@@ -33,7 +33,8 @@ class SkylineWallpaper : WallpaperService() {
         private val sil: Bitmap = BitmapFactory.decodeResource(resources, R.drawable.sil)
         private val face: Bitmap = BitmapFactory.decodeResource(resources, R.drawable.face)
         private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-        private val dst = RectF(0f, 0f, 1920f, 1080f)
+        private val bgDst = RectF()
+        private val carDst = RectF()
         private val cur = floatArrayOf(1f, 0f, 0f, 0f)
         private val base = floatArrayOf(1f, 0f, 0f, 0f)
         private var haveCur = false
@@ -154,26 +155,35 @@ class SkylineWallpaper : WallpaperService() {
 
         private fun render(c: Canvas) {
             c.drawColor(Color.rgb(252, 255, 255))
-            val s = c.width / 1760f
-            c.save()
-            c.translate(c.width / 2f, c.height / 2f)
-            c.scale(s, s)
-            c.translate(-955f, -540f)
-            layer(c, bg, -0.07f, 1.15f)
-            for (i in 16 downTo 1) layer(c, sil, -0.01625f * i, 1f)
-            layer(c, face, 0f, 1f)
-            c.restore()
+            val w = c.width.toFloat()
+            val h = c.height.toFloat()
+            // Background: 9:16 portrait art, scaled uniformly to cover the whole screen (never stretched).
+            val bs = maxOf(w / bg.width, h / bg.height)
+            val bw = bg.width * bs
+            val bh = bg.height * bs
+            bgDst.set((w - bw) / 2f, (h - bh) / 2f, (w + bw) / 2f, (h + bh) / 2f)
+            layer(c, bg, bgDst, w / 2f, h / 2f, w, -0.07f, 1.10f)
+            // Car: native proportions, one uniform scale that fits the screen width (no expanding).
+            val cs = w * 0.88f / face.width
+            val cw = face.width * cs
+            val ch = face.height * cs
+            val cy = h * 0.53f
+            carDst.set((w - cw) / 2f, cy - ch / 2f, (w + cw) / 2f, cy + ch / 2f)
+            val px = w / 2f
+            val py = cy + ch * 0.25f
+            for (i in 16 downTo 1) layer(c, sil, carDst, px, py, w, -0.01625f * i, 1f)
+            layer(c, face, carDst, px, py, w, 0f, 1f)
         }
 
         // zn: depth in page widths (0 = car face, negative = behind). Tilt right -> car slides left.
-        private fun layer(c: Canvas, b: Bitmap, zn: Float, extra: Float) {
+        private fun layer(c: Canvas, b: Bitmap, dst: RectF, px: Float, py: Float, w: Float, zn: Float, extra: Float) {
             val k = 2.4f / (2.4f - zn) * extra
             val depth = 0.07f + zn * 0.2419f
-            val sh = -off * 1920f * depth * 0.5f + swp * 1920f * depth * 0.5f
+            val sh = (-off + swp) * w * 1.2f * depth * 0.5f
             c.save()
-            c.translate(960f + sh, 648f)
+            c.translate(px + sh, py)
             c.scale(k, k)
-            c.translate(-960f, -648f)
+            c.translate(-px, -py)
             c.drawBitmap(b, null, dst, paint)
             c.restore()
         }
