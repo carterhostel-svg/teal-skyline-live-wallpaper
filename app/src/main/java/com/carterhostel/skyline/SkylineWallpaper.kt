@@ -13,6 +13,8 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.service.wallpaper.WallpaperService
 import android.view.Choreographer
+import android.view.MotionEvent
+import android.view.SurfaceHolder
 import android.view.WindowManager
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -38,6 +40,14 @@ class SkylineWallpaper : WallpaperService() {
         private var haveBase = false
         private var off = 0f      // -1..1, positive = phone tilted right
         private var drawn = 9f
+        private var drawnS = 0f
+        private var swp = 0f          // smoothed swipe offset, -1..1 (positive = finger/page moving right)
+        private var pageX = 0f
+        private var pageStep = 0f
+        private var pageAnchor = -1f
+        private var touchX0 = 0f
+        private var touchD = 0f
+        private var touching = false
         private var last = 0L
         private var visible = false
 
@@ -48,6 +58,28 @@ class SkylineWallpaper : WallpaperService() {
         }
 
         override fun onAccuracyChanged(s: Sensor?, accuracy: Int) {}
+
+        override fun onCreate(holder: SurfaceHolder) {
+            super.onCreate(holder)
+            setTouchEventsEnabled(true)
+        }
+
+        // Home-screen page swipes: the car follows the swipe a little, then eases back.
+        override fun onOffsetsChanged(xOffset: Float, yOffset: Float, xStep: Float, yStep: Float, xPixels: Int, yPixels: Int) {
+            pageX = xOffset
+            pageStep = xStep
+            if (pageAnchor < 0f) pageAnchor = xOffset
+        }
+
+        // Direct drags on the wallpaper (launchers that forward touches).
+        override fun onTouchEvent(e: MotionEvent) {
+            val w = surfaceHolder.surfaceFrame.width().toFloat().coerceAtLeast(1f)
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { touching = true; touchX0 = e.x; touchD = 0f }
+                MotionEvent.ACTION_MOVE -> if (touching) touchD = ((e.x - touchX0) / (w * 0.3f)).coerceIn(-1f, 1f)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { touching = false; touchD = 0f }
+            }
+        }
 
         override fun onVisibilityChanged(v: Boolean) {
             visible = v
@@ -98,15 +130,22 @@ class SkylineWallpaper : WallpaperService() {
                 val vy = y * s * k
                 // rotation about the screen's vertical axis; positive = right edge moves away
                 val turn = when (rotation()) { 1 -> -vx; 2 -> -vy; 3 -> vx; else -> vy }
-                target = (Math.toDegrees(turn.toDouble()).toFloat() / 12f).coerceIn(-1f, 1f)
+                target = (Math.toDegrees(turn.toDouble()).toFloat() / 16f).coerceIn(-1f, 1f)
             }
             off += (target - off) * (dt * 14f).coerceAtMost(1f)
-            if (abs(off - drawn) < 0.0005f) return
+            var sTarget = touchD
+            if (pageAnchor >= 0f) {
+                if (pageStep > 0f) sTarget += (-(pageX - pageAnchor) / pageStep)
+                pageAnchor += (pageX - pageAnchor) * (dt * 2f).coerceAtMost(1f)
+            }
+            swp += (sTarget.coerceIn(-1f, 1f) - swp) * (dt * 10f).coerceAtMost(1f)
+            if (abs(off - drawn) < 0.0005f && abs(swp - drawnS) < 0.0005f) return
             var c: Canvas? = null
             try {
                 c = surfaceHolder.lockHardwareCanvas()
                 render(c)
                 drawn = off
+                drawnS = swp
             } catch (e: Exception) {
             } finally {
                 if (c != null) try { surfaceHolder.unlockCanvasAndPost(c) } catch (e: Exception) {}
@@ -129,7 +168,8 @@ class SkylineWallpaper : WallpaperService() {
         // zn: depth in page widths (0 = car face, negative = behind). Tilt right -> car slides left.
         private fun layer(c: Canvas, b: Bitmap, zn: Float, extra: Float) {
             val k = 2.4f / (2.4f - zn) * extra
-            val sh = off * 1920f * (-0.07f - zn * 0.2419f)
+            val depth = 0.07f + zn * 0.2419f
+            val sh = -off * 1920f * depth * 0.5f + swp * 1920f * depth * 0.5f
             c.save()
             c.translate(960f + sh, 648f)
             c.scale(k, k)
