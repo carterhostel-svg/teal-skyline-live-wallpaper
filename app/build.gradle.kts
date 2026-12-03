@@ -24,10 +24,9 @@ dependencies {
 }
 
 // TEMP debug: surface compiler / dependency errors as GitHub annotations
-val rawOut = java.io.PrintStream(java.io.FileOutputStream(java.io.FileDescriptor.out), true)
 val errListener = org.gradle.api.logging.StandardOutputListener { m ->
     val s = m.toString()
-    if (s.contains("e: ") || s.contains("error:")) rawOut.println("::error::" + s.replace("\n", " | ").take(700))
+    if (!s.startsWith("::error::") && (s.contains("e: ") || s.contains("error:"))) println("::error::" + s.replace("\n", " | ").take(700))
 }
 tasks.configureEach {
     logging.addStandardErrorListener(errListener)
@@ -36,6 +35,6 @@ tasks.configureEach {
 gradle.buildFinished {
     failure?.let { f ->
         val msg = generateSequence<Throwable>(f) { it.cause }.mapNotNull { it.message }.joinToString(" <- ")
-        rawOut.println("::error::BUILD FAILED: " + msg.replace("\n", " | ").take(1800))
+        println("::error::BUILD FAILED: " + msg.replace("\n", " | ").take(1800))
     }
 }
