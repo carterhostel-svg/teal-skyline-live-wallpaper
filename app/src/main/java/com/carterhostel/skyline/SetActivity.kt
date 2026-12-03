@@ -38,7 +38,6 @@ class SetActivity : Activity() {
         })
         root.addView(card("Teal Skyline coupe", R.drawable.car_thumb, SkylineWallpaper::class.java))
         root.addView(card("Cliff house", R.drawable.cliff_thumb, CliffWallpaper::class.java))
-        root.addView(card("Friends", R.drawable.people_thumb, PeopleWallpaper::class.java))
         setContentView(ScrollView(this).apply { addView(root) })
     }
 
@@ -76,7 +75,7 @@ class SetActivity : Activity() {
                 val dm = android.util.DisplayMetrics().also { windowManager.defaultDisplay.getRealMetrics(it) }
                 val w = minOf(dm.widthPixels, dm.heightPixels)
                 val h = maxOf(dm.widthPixels, dm.heightPixels)
-                val bm = still(service, w, h)
+                val bm = if (service == CliffWallpaper::class.java) StillRenderer.cliff(this, w, h) else StillRenderer.car(this, w, h)
                 WallpaperManager.getInstance(this).setBitmap(
                     bm, null, true, WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK
                 )
@@ -100,7 +99,7 @@ class SetActivity : Activity() {
                 val dm = android.util.DisplayMetrics().also { windowManager.defaultDisplay.getRealMetrics(it) }
                 val w = minOf(dm.widthPixels, dm.heightPixels)
                 val h = maxOf(dm.widthPixels, dm.heightPixels)
-                val bm = still(service, w, h)
+                val bm = if (service == CliffWallpaper::class.java) StillRenderer.cliff(this, w, h) else StillRenderer.car(this, w, h)
                 WallpaperManager.getInstance(this).setBitmap(
                     bm, null, true, WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK
                 )
@@ -123,11 +122,5 @@ class SetActivity : Activity() {
                 }
             }
         }.start()
-    }
-
-    private fun still(service: Class<*>, w: Int, h: Int) = when (service) {
-        CliffWallpaper::class.java -> StillRenderer.cliff(this, w, h)
-        PeopleWallpaper::class.java -> StillRenderer.people(this, w, h)
-        else -> StillRenderer.car(this, w, h)
     }
 }

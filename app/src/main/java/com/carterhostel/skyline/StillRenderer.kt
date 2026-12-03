@@ -38,15 +38,6 @@ object StillRenderer {
         return out
     }
 
-    fun people(ctx: Context, w: Int, h: Int): Bitmap {
-        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val bg = load(ctx, R.drawable.people_bg)
-        val fg = load(ctx, R.drawable.people_fg)
-        PeopleScene.draw(Canvas(out), w.toFloat(), h.toFloat(), bg, fg, 0f, 0f, paint)
-        bg.recycle(); fg.recycle()
-        return out
-    }
-
     fun car(ctx: Context, w: Int, h: Int): Bitmap {
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
