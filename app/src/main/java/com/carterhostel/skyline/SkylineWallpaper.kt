@@ -17,7 +17,9 @@ import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.WindowManager
 import kotlin.math.abs
+import kotlin.math.asin
 import kotlin.math.atan2
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** Teal Skyline coupe in full-screen 9:16 portrait: 18 depth layers shifted by phone tilt (left/right). */
@@ -27,8 +29,16 @@ class SkylineWallpaper : WallpaperService() {
     inner class SkyEngine : Engine(), SensorEventListener, Choreographer.FrameCallback {
         private val sm = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         private val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        // Gyro-based rotation first; phones without a gyro fall back to the accelerometer (gravity tilt),
+        // then to the compass-based rotation vector, then to a slow automatic drift.
         private val sensor: Sensor? = sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+            ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
             ?: sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+        private val isAcc = sensor?.type == Sensor.TYPE_ACCELEROMETER
+        private var accAng = 0f
+        private var accBase = 0f
+        private var haveAcc = false
+        private var driftT = 0f
         private val bg: Bitmap = BitmapFactory.decodeResource(resources, R.drawable.bg)
         private val sil: Bitmap = BitmapFactory.decodeResource(resources, R.drawable.sil)
         private val face: Bitmap = BitmapFactory.decodeResource(resources, R.drawable.face)
@@ -53,6 +63,15 @@ class SkylineWallpaper : WallpaperService() {
         private var visible = false
 
         override fun onSensorChanged(e: SensorEvent) {
+            if (e.sensor.type == Sensor.TYPE_ACCELEROMETER) {
+                val g = 9.81f
+                // sideways lean as seen on screen: positive = phone tilted to the right
+                val lat = when (rotation()) { 1 -> e.values[1]; 2 -> e.values[0]; 3 -> -e.values[1]; else -> -e.values[0] }
+                val ang = Math.toDegrees(asin((lat / g).coerceIn(-1f, 1f)).toDouble()).toFloat()
+                accAng = if (!haveAcc) ang else accAng + (ang - accAng) * 0.25f
+                if (!haveAcc) { accBase = accAng; haveAcc = true }
+                return
+            }
             SensorManager.getQuaternionFromVector(cur, e.values)
             haveCur = true
             if (!haveBase) { cur.copyInto(base); haveBase = true }
@@ -86,7 +105,7 @@ class SkylineWallpaper : WallpaperService() {
             visible = v
             val ch = Choreographer.getInstance()
             if (v) {
-                haveCur = false; haveBase = false; last = 0L; drawn = 9f
+                haveCur = false; haveBase = false; haveAcc = false; last = 0L; drawn = 9f
                 sensor?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
                 ch.postFrameCallback(this)
             } else {
@@ -109,7 +128,13 @@ class SkylineWallpaper : WallpaperService() {
             val dt = if (last == 0L) 0.016f else ((frameTimeNanos - last) / 1e9f).coerceIn(0.001f, 0.05f)
             last = frameTimeNanos
             var target = 0f
-            if (haveCur) {
+            if (isAcc) {
+                if (haveAcc) {
+                    // slowly re-centre so a held tilt eases back, like the gyro mode
+                    accBase += (accAng - accBase) * (dt / 4f).coerceAtMost(1f)
+                    target = ((accAng - accBase) / 12f).coerceIn(-1f, 1f)
+                }
+            } else if (haveCur) {
                 // slowly re-centre the reference pose so a held tilt eases back
                 val sg = if (base[0] * cur[0] + base[1] * cur[1] + base[2] * cur[2] + base[3] * cur[3] < 0f) -1f else 1f
                 val a = (dt / 4f).coerceAtMost(1f)
@@ -132,6 +157,10 @@ class SkylineWallpaper : WallpaperService() {
                 // rotation about the screen's vertical axis; positive = right edge moves away
                 val turn = when (rotation()) { 1 -> -vx; 2 -> -vy; 3 -> vx; else -> vy }
                 target = (Math.toDegrees(turn.toDouble()).toFloat() / 16f).coerceIn(-1f, 1f)
+            } else if (sensor == null) {
+                // no motion sensors at all: gentle automatic sway so the scene never looks frozen
+                driftT += dt
+                target = sin(driftT * 0.6f) * 0.45f
             }
             off += (target - off) * (dt * 14f).coerceAtMost(1f)
             var sTarget = touchD
