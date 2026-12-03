@@ -53,10 +53,39 @@ class SetActivity : Activity() {
                 maxHeight = (330 * d).toInt()
             })
             addView(Button(this@SetActivity).apply {
-                text = "Set $title"
+                text = "Set $title (live 3D)"
                 setOnClickListener { applyWallpaper(service) }
             })
+            addView(Button(this@SetActivity).apply {
+                text = "Set $title (static, glass cards)"
+                setOnClickListener { applyStatic(service) }
+            })
         }
+    }
+
+    /**
+     * Static mode: only the still is set (no live wallpaper), so Honor/MagicOS draws its normal rounded,
+     * frosted glass cards, folders and dock over it.
+     */
+    private fun applyStatic(service: Class<*>) {
+        Thread {
+            var ok = true
+            try {
+                @Suppress("DEPRECATION")
+                val dm = android.util.DisplayMetrics().also { windowManager.defaultDisplay.getRealMetrics(it) }
+                val w = minOf(dm.widthPixels, dm.heightPixels)
+                val h = maxOf(dm.widthPixels, dm.heightPixels)
+                val bm = if (service == CliffWallpaper::class.java) StillRenderer.cliff(this, w, h) else StillRenderer.car(this, w, h)
+                WallpaperManager.getInstance(this).setBitmap(
+                    bm, null, true, WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK
+                )
+            } catch (e: Exception) {
+                ok = false
+            }
+            runOnUiThread {
+                Toast.makeText(this, if (ok) "Static wallpaper set" else "Could not set wallpaper", Toast.LENGTH_SHORT).show()
+            }
+        }.start()
     }
 
     /**
