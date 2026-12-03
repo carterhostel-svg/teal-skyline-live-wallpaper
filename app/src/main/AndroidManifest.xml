@@ -2,7 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-feature android:name="android.software.live_wallpaper" android:required="true" />
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
-    <application android:label="Skyline 3D" android:allowBackup="true">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application android:label="Skyline 3D" android:allowBackup="true" android:largeHeap="true">
+        <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="subject_segment" />
         <service
             android:name=".SkylineWallpaper"
             android:exported="true"
@@ -32,6 +34,16 @@
                 <action android:name="android.service.wallpaper.WallpaperService" />
             </intent-filter>
             <meta-data android:name="android.service.wallpaper" android:resource="@xml/wallpaper_beach" />
+        </service>
+        <service
+            android:name=".MyPhotoWallpaper"
+            android:exported="true"
+            android:label="My photo 3D"
+            android:permission="android.permission.BIND_WALLPAPER">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data android:name="android.service.wallpaper" android:resource="@xml/wallpaper_myphoto" />
         </service>
         <activity
             android:name=".SetActivity"

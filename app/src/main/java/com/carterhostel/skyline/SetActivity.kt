@@ -4,6 +4,9 @@ import android.app.Activity
 import android.app.WallpaperManager
 import android.content.ComponentName
 import android.content.Intent
+import android.net.Uri
+import android.text.InputType
+import android.widget.EditText
 import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
@@ -39,6 +42,7 @@ class SetActivity : Activity() {
         root.addView(card("Teal Skyline coupe", R.drawable.car_thumb, SkylineWallpaper::class.java))
         root.addView(card("Cliff house", R.drawable.cliff_thumb, CliffWallpaper::class.java))
         root.addView(card("Beach friends", R.drawable.beach_thumb, BeachWallpaper::class.java))
+        myPhotoSection(root)
         setContentView(ScrollView(this).apply { addView(root) })
     }
 
@@ -128,6 +132,135 @@ class SetActivity : Activity() {
     private fun still(service: Class<*>, w: Int, h: Int) = when (service) {
         CliffWallpaper::class.java -> StillRenderer.cliff(this, w, h)
         BeachWallpaper::class.java -> StillRenderer.beach(this, w, h)
+        MyPhotoWallpaper::class.java -> StillRenderer.myPhoto(this, w, h)
         else -> StillRenderer.car(this, w, h)
+    }
+
+    // ---------- My photo: pick any photo, cut the subject out, rebuild the background, make a 3D wallpaper ----------
+
+    private val pickCode = 4711
+    private var wantAi = false
+    private lateinit var photoStatus: TextView
+    private lateinit var photoThumb: ImageView
+    private lateinit var photoSet: LinearLayout
+    private lateinit var keyBox: EditText
+
+    private fun screenSize(): Pair<Int, Int> {
+        @Suppress("DEPRECATION")
+        val dm = android.util.DisplayMetrics().also { windowManager.defaultDisplay.getRealMetrics(it) }
+        return Pair(minOf(dm.widthPixels, dm.heightPixels), maxOf(dm.widthPixels, dm.heightPixels))
+    }
+
+    private fun myPhotoSection(root: LinearLayout) {
+        val d = resources.displayMetrics.density
+        val prefs = getSharedPreferences("myphoto", MODE_PRIVATE)
+        root.addView(TextView(this).apply {
+            text = "My photo"
+            textSize = 22f
+            setTextColor(Color.WHITE)
+            setPadding(0, (10 * d).toInt(), 0, (4 * d).toInt())
+        })
+        photoStatus = TextView(this).apply {
+            text = "Pick any photo with a person, pet or object standing out. The app cuts the subject out on your phone and rebuilds the background behind it."
+            textSize = 13f
+            setTextColor(Color.rgb(170, 190, 196))
+            setPadding(0, 0, 0, (8 * d).toInt())
+        }
+        root.addView(photoStatus)
+        root.addView(Button(this).apply {
+            text = "Pick photo (offline fill, free)"
+            setOnClickListener { wantAi = false; pickPhoto() }
+        })
+        keyBox = EditText(this).apply {
+            hint = "Stability AI key (only for AI fill)"
+            setHintTextColor(Color.rgb(110, 130, 136))
+            setTextColor(Color.WHITE)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setText(prefs.getString("stability_key", ""))
+        }
+        root.addView(keyBox)
+        root.addView(Button(this).apply {
+            text = "Pick photo (AI fill, uses your key)"
+            setOnClickListener {
+                if (keyBox.text.isNullOrBlank()) Toast.makeText(this@SetActivity, "Paste your Stability AI key above first", Toast.LENGTH_LONG).show()
+                else { wantAi = true; pickPhoto() }
+            }
+        })
+        root.addView(TextView(this).apply {
+            text = "AI fill sends this photo to Stability AI and uses credits on your own account. The key stays on this phone."
+            textSize = 11f
+            setTextColor(Color.rgb(120, 140, 146))
+            setPadding(0, 0, 0, (10 * d).toInt())
+        })
+        photoThumb = ImageView(this).apply {
+            adjustViewBounds = true
+            maxHeight = (330 * d).toInt()
+            visibility = View.GONE
+        }
+        root.addView(photoThumb)
+        photoSet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            addView(Button(this@SetActivity).apply {
+                text = "Set My photo (live 3D)"
+                setOnClickListener { applyWallpaper(MyPhotoWallpaper::class.java) }
+            })
+            addView(Button(this@SetActivity).apply {
+                text = "Set My photo (static, glass cards)"
+                setOnClickListener { applyStatic(MyPhotoWallpaper::class.java) }
+            })
+        }
+        root.addView(photoSet)
+        refreshPhotoThumb()
+    }
+
+    private fun refreshPhotoThumb() {
+        if (!PhotoPipeline.exists(this)) return
+        Thread {
+            try {
+                val (w, h) = screenSize()
+                val bm = StillRenderer.myPhoto(this, 420, (420f * h / w).toInt())
+                runOnUiThread {
+                    photoThumb.setImageBitmap(bm)
+                    photoThumb.visibility = View.VISIBLE
+                    photoSet.visibility = View.VISIBLE
+                }
+            } catch (e: Throwable) {
+            }
+        }.start()
+    }
+
+    private fun pickPhoto() {
+        startActivityForResult(
+            Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*"; addCategory(Intent.CATEGORY_OPENABLE) },
+            pickCode
+        )
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val uri: Uri? = data?.data
+        if (requestCode == pickCode && resultCode == RESULT_OK && uri != null) makePhotoWallpaper(uri)
+    }
+
+    private fun makePhotoWallpaper(uri: Uri) {
+        val key = keyBox.text.toString().trim()
+        getSharedPreferences("myphoto", MODE_PRIVATE).edit().putString("stability_key", key).apply()
+        val (w, h) = screenSize()
+        photoStatus.text = "Working…"
+        Thread {
+            val msg = try {
+                val note = PhotoPipeline.make(this, uri, w, h, if (wantAi) key else null) { step ->
+                    runOnUiThread { photoStatus.text = step }
+                }
+                "Done. $note Tap a Set button below."
+            } catch (e: PhotoPipeline.Failure) {
+                e.message ?: "Couldn't make the wallpaper."
+            } catch (e: Throwable) {
+                "Something went wrong: ${e.message ?: e.javaClass.simpleName}"
+            }
+            runOnUiThread { photoStatus.text = msg; refreshPhotoThumb() }
+        }.start()
     }
 }
