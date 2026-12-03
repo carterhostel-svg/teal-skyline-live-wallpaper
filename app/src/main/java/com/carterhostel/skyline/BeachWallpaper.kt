@@ -165,8 +165,9 @@ class BeachWallpaper : WallpaperService() {
             sy.step(ty, 32f, 7.5f, dt)
             ss.step(sT, 36f, 7f, dt)
 
-            val shx = (-sx.p * 0.18f + ss.p * 0.08f).coerceIn(-0.19f, 0.19f)   // ≈ ±20° camera swing
-            val shy = (-sy.p * 0.18f * 0.5f).coerceIn(-0.09f, 0.09f)
+            // calmer swing than the other wallpapers (about half), so the beach doesn't travel much
+            val shx = (-sx.p * 0.18f + ss.p * 0.08f).coerceIn(-0.19f, 0.19f) * 0.5f
+            val shy = (-sy.p * 0.18f * 0.5f).coerceIn(-0.09f, 0.09f) * 0.5f
 
             var c: Canvas? = null
             try {
@@ -189,6 +190,7 @@ object BeachScene {
     private const val COLS = 16
     private const val ROWS = 32
     private const val BG_ZOOM = 1.2f
+    private const val FG_ZOOM = 1.16f
 
     private fun smooth(a: Float, b: Float, x: Float): Float {
         val t = ((x - a) / (b - a)).coerceIn(0f, 1f)
@@ -218,11 +220,11 @@ object BeachScene {
         }
         c.drawBitmapMesh(bg, COLS, ROWS, verts, 0, null, 0, paint)
 
-        // people: nearest layer, a gentle opposite move, scaled a touch from the feet so edges stay covered
+        // people: nearest layer, a gentle opposite move, zoomed in from the feet so they fill more of the screen and edges stay covered
         val dst = RectF((w - iw) / 2f, (h - ih) / 2f, (w + iw) / 2f, (h + ih) / 2f)
         c.save()
         c.translate(0.12f * shx * iw, 0.06f * shy * ih)
-        c.scale(1.04f, 1.04f, w / 2f, dst.bottom)
+        c.scale(FG_ZOOM, FG_ZOOM, w / 2f, dst.bottom)
         c.drawBitmap(fg, null, dst, paint)
         c.restore()
     }
