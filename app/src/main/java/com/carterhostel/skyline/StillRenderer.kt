@@ -38,6 +38,15 @@ object StillRenderer {
         return out
     }
 
+    fun beach(ctx: Context, w: Int, h: Int): Bitmap {
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val bg = load(ctx, R.drawable.beach_bg)
+        val fg = load(ctx, R.drawable.beach_fg)
+        BeachScene.draw(Canvas(out), w.toFloat(), h.toFloat(), bg, fg, 0f, 0f, paint)
+        bg.recycle(); fg.recycle()
+        return out
+    }
+
     fun car(ctx: Context, w: Int, h: Int): Bitmap {
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)

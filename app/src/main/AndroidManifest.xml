@@ -23,6 +23,16 @@
             </intent-filter>
             <meta-data android:name="android.service.wallpaper" android:resource="@xml/wallpaper_cliff" />
         </service>
+        <service
+            android:name=".BeachWallpaper"
+            android:exported="true"
+            android:label="Beach friends 3D"
+            android:permission="android.permission.BIND_WALLPAPER">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data android:name="android.service.wallpaper" android:resource="@xml/wallpaper_beach" />
+        </service>
         <activity
             android:name=".SetActivity"
             android:exported="true"
