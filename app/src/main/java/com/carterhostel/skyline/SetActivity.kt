@@ -4,7 +4,6 @@ import android.app.Activity
 import android.app.WallpaperManager
 import android.content.ComponentName
 import android.content.Intent
-import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
@@ -37,12 +36,12 @@ class SetActivity : Activity() {
             setTextColor(Color.rgb(170, 190, 196))
             setPadding(0, (6 * d).toInt(), 0, (16 * d).toInt())
         })
-        root.addView(card("Teal Skyline coupe", R.drawable.car_thumb, R.drawable.car_still, SkylineWallpaper::class.java))
-        root.addView(card("Cliff house", R.drawable.cliff_thumb, R.drawable.cliff_still, CliffWallpaper::class.java))
+        root.addView(card("Teal Skyline coupe", R.drawable.car_thumb, SkylineWallpaper::class.java))
+        root.addView(card("Cliff house", R.drawable.cliff_thumb, CliffWallpaper::class.java))
         setContentView(ScrollView(this).apply { addView(root) })
     }
 
-    private fun card(title: String, thumb: Int, still: Int, service: Class<*>): View {
+    private fun card(title: String, thumb: Int, service: Class<*>): View {
         val d = resources.displayMetrics.density
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -55,7 +54,7 @@ class SetActivity : Activity() {
             })
             addView(Button(this@SetActivity).apply {
                 text = "Set $title"
-                setOnClickListener { applyWallpaper(still, service) }
+                setOnClickListener { applyWallpaper(service) }
             })
         }
     }
@@ -64,10 +63,14 @@ class SetActivity : Activity() {
      * Honor/MagicOS draws its glass cards and icon trays from the system's static wallpaper image, not from the live
      * wallpaper. So the matching still is saved as the static wallpaper first, then the live wallpaper is applied on top.
      */
-    private fun applyWallpaper(still: Int, service: Class<*>) {
+    private fun applyWallpaper(service: Class<*>) {
         Thread {
             try {
-                val bm = BitmapFactory.decodeResource(resources, still)
+                @Suppress("DEPRECATION")
+                val dm = android.util.DisplayMetrics().also { windowManager.defaultDisplay.getRealMetrics(it) }
+                val w = minOf(dm.widthPixels, dm.heightPixels)
+                val h = maxOf(dm.widthPixels, dm.heightPixels)
+                val bm = if (service == CliffWallpaper::class.java) StillRenderer.cliff(this, w, h) else StillRenderer.car(this, w, h)
                 WallpaperManager.getInstance(this).setBitmap(
                     bm, null, true, WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK
                 )
