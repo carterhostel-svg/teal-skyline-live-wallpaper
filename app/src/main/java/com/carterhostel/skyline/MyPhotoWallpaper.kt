@@ -23,7 +23,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * My photo: the user's own photo as two layers (cut-out subject in front, repaired background behind) made by PhotoPipeline,
+ * My photo: the user's own photo, either as a depth-warped 3D scene (any photo) or as two layers (cut-out subject in front) made by PhotoPipeline,
  * driven by phone tilt (accelerometer, so it works without a gyro), home-screen swipes and a gentle drift.
  */
 class MyPhotoWallpaper : WallpaperService() {
@@ -49,17 +49,32 @@ class MyPhotoWallpaper : WallpaperService() {
         private var fg: Bitmap? = null
         private var stamp = 0L
 
+        private var depthMap: DepthScene.DepthMap? = null
+        private val tiltK get() = if (depthMap != null) 0.8f else 0.6f
+
         private fun reload() {
             val ctx = this@MyPhotoWallpaper.applicationContext
             val b = PhotoPipeline.bgFile(ctx)
             val f = PhotoPipeline.fgFile(ctx)
-            if (!b.exists() || !f.exists()) { bg = null; fg = null; stamp = 0L; return }
-            val st = b.lastModified() + f.lastModified()
+            val df = PhotoPipeline.depthFile(ctx)
+            if (!b.exists() || (!f.exists() && !df.exists())) { bg = null; fg = null; depthMap = null; stamp = 0L; return }
+            val st = b.lastModified() + f.lastModified() + df.lastModified()
             if (st == stamp && bg != null) return
             try {
-                val nb = BitmapFactory.decodeFile(b.path, opts)
-                val nf = BitmapFactory.decodeFile(f.path, opts)
-                if (nb != null && nf != null) { bg = nb; fg = nf; stamp = st }
+                val nb = BitmapFactory.decodeFile(b.path, opts) ?: return
+                if (df.exists()) {
+                    val dm = BitmapFactory.decodeFile(df.path, opts) ?: return
+                    depthMap = DepthScene.buildMap(dm, nb.width, nb.height)
+                    dm.recycle()
+                    fg = null
+                    bg = nb
+                } else {
+                    val nf = BitmapFactory.decodeFile(f.path, opts) ?: return
+                    depthMap = null
+                    bg = nb
+                    fg = nf
+                }
+                stamp = st
             } catch (e: Throwable) {
             }
         }
@@ -183,8 +198,8 @@ class MyPhotoWallpaper : WallpaperService() {
             ss.step(sT, 36f, 7f, dt)
 
             // calmer swing than the cliff/coupe wallpapers, so the repaired band behind the subject is never outrun
-            val shx = (-sx.p * 0.18f + ss.p * 0.08f).coerceIn(-0.19f, 0.19f) * 0.6f
-            val shy = (-sy.p * 0.18f * 0.5f).coerceIn(-0.09f, 0.09f) * 0.6f
+            val shx = (-sx.p * 0.18f + ss.p * 0.08f).coerceIn(-0.19f, 0.19f) * tiltK
+            val shy = (-sy.p * 0.18f * 0.5f).coerceIn(-0.09f, 0.09f) * tiltK
 
             var c: Canvas? = null
             try {
@@ -198,6 +213,11 @@ class MyPhotoWallpaper : WallpaperService() {
 
         private fun render(c: Canvas, shx: Float, shy: Float) {
             val b = bg
+            val m = depthMap
+            if (b != null && m != null) {
+                DepthScene.draw(c, c.width.toFloat(), c.height.toFloat(), b, m, shx, shy, idleT, resources.displayMetrics.density, paint)
+                return
+            }
             val f = fg
             if (b == null || f == null) { c.drawColor(Color.rgb(20, 28, 32)); return }
             PhotoScene.draw(c, c.width.toFloat(), c.height.toFloat(), b, f, shx, shy, paint)

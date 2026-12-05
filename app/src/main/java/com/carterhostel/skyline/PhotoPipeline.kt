@@ -29,11 +29,12 @@ import kotlin.math.sqrt
  */
 object PhotoPipeline {
     class Failure(msg: String) : Exception(msg)
-    enum class FillMode { OFFLINE, MIGAN, STABILITY }
+    enum class FillMode { OFFLINE, MIGAN, STABILITY, DEPTH }
 
     fun bgFile(ctx: Context) = File(ctx.filesDir, "myphoto_bg.jpg")
     fun fgFile(ctx: Context) = File(ctx.filesDir, "myphoto_fg.png")
-    fun exists(ctx: Context) = bgFile(ctx).exists() && fgFile(ctx).exists()
+    fun depthFile(ctx: Context) = File(ctx.filesDir, "myphoto_depth.png")
+    fun exists(ctx: Context) = bgFile(ctx).exists() && (fgFile(ctx).exists() || depthFile(ctx).exists())
 
     /** Returns a short note for the user ("Offline fill used." etc.). */
     fun make(ctx: Context, uri: Uri, screenW: Int, screenH: Int, mode: FillMode, aiKey: String?, progress: (String) -> Unit): String {
@@ -41,6 +42,7 @@ object PhotoPipeline {
         val th = (tw.toFloat() * screenH / screenW).roundToInt()
         progress("Loading photo…")
         val photo = loadCropped(ctx, uri, tw, th)
+        if (mode == FillMode.DEPTH) return makeDepth(ctx, photo, progress)
         val w = photo.width
         val h = photo.height
         val n = w * h
@@ -129,10 +131,48 @@ object PhotoPipeline {
         progress("Saving…")
         val bg = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         bg.setPixels(bgPx, 0, w, 0, 0, w, h)
+        depthFile(ctx).delete()
         bgFile(ctx).outputStream().use { bg.compress(Bitmap.CompressFormat.JPEG, 95, it) }
         fgFile(ctx).outputStream().use { fg.compress(Bitmap.CompressFormat.PNG, 100, it) }
         photo.recycle(); bg.recycle(); fg.recycle()
         return note
+    }
+
+    /** Depth mode: no cut-out at all. The photo plus a smoothed depth map drive the mesh warp. */
+    private fun makeDepth(ctx: Context, photo: Bitmap, progress: (String) -> Unit): String {
+        val dep = DepthNet.estimate(ctx, photo, progress)
+        progress("Shaping the 3D…")
+        val n = dep.w * dep.h
+        val sorted = dep.v.copyOf().also { it.sort() }
+        val lo = sorted[(n * 0.02f).toInt()]
+        val hi = sorted[(n * 0.98f).toInt().coerceAtMost(n - 1)]
+        val span = max(1e-6f, hi - lo)
+        var a = FloatArray(n) { ((dep.v[it] - lo) / span).coerceIn(0f, 1f) }
+        repeat(2) { a = blurFloat(a, dep.w, dep.h, max(1, dep.w / 90)) }   // soften so mesh edges don't tear
+        val px = IntArray(n) { val g = (a[it] * 255f).roundToInt().coerceIn(0, 255); Color.rgb(g, g, g) }
+        val bmp = Bitmap.createBitmap(dep.w, dep.h, Bitmap.Config.ARGB_8888)
+        bmp.setPixels(px, 0, dep.w, 0, 0, dep.w, dep.h)
+        bgFile(ctx).outputStream().use { photo.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+        depthFile(ctx).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        fgFile(ctx).delete()
+        return "3D depth ready."
+    }
+
+    private fun blurFloat(src: FloatArray, w: Int, h: Int, r: Int): FloatArray {
+        val tmp = FloatArray(src.size)
+        val out = FloatArray(src.size)
+        val div = (2 * r + 1).toFloat()
+        for (y in 0 until h) for (x in 0 until w) {
+            var s = 0f
+            for (k in -r..r) s += src[y * w + (x + k).coerceIn(0, w - 1)]
+            tmp[y * w + x] = s / div
+        }
+        for (y in 0 until h) for (x in 0 until w) {
+            var s = 0f
+            for (k in -r..r) s += tmp[(y + k).coerceIn(0, h - 1) * w + x]
+            out[y * w + x] = s / div
+        }
+        return out
     }
 
     private fun smooth(a: Float, b: Float, x: Float): Float {

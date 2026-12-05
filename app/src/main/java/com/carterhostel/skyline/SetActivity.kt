@@ -10,7 +10,6 @@ import android.graphics.Outline
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
-import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -185,7 +184,6 @@ class SetActivity : Activity() {
     private lateinit var photoStatus: TextView
     private lateinit var photoThumb: ImageView
     private lateinit var photoSet: LinearLayout
-    private lateinit var keyBox: GlassField
 
     private fun screenSize(): Pair<Int, Int> {
         @Suppress("DEPRECATION")
@@ -194,32 +192,19 @@ class SetActivity : Activity() {
     }
 
     private fun myPhotoSection(root: LinearLayout) {
-        val prefs = getSharedPreferences("myphoto", MODE_PRIVATE)
         val (sw, sh) = screenSize()
         val panel = GlassPanel(this)
         panel.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = (16 * dp).toInt() }
         panel.addView(label("My photo", 22f, Ink.text, "sans-serif-medium"))
         photoStatus = label(
-            "Pick any photo with a person, pet or object standing out. The cut-out happens on your phone, and the background behind it is rebuilt.",
+            "3D depth works with any photo: rooms, landscapes, objects, people. Nothing is cut out, so there are no tears. Everything runs free on your phone.",
             13f, Ink.textDim, "sans-serif"
         )
         panel.addView(photoStatus, lp(6))
-        panel.addView(glassButton("Choose photo · offline fill (free)", true) { fillMode = PhotoPipeline.FillMode.OFFLINE; pickPhoto() }, lp(16))
-        panel.addView(glassButton("Choose photo · free AI fill (80 MB once)", false) { fillMode = PhotoPipeline.FillMode.MIGAN; pickPhoto() }, lp(8))
-        keyBox = GlassField(this).apply {
-            hint = "Stability AI key (only for the paid option)"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setText(prefs.getString("stability_key", ""))
-        }
-        panel.addView(keyBox, lp(14))
-        panel.addView(glassButton("Choose photo · paid AI fill (your key)", false) {
-            if (keyBox.text.isNullOrBlank()) Toast.makeText(this, "Paste your Stability AI key above first", Toast.LENGTH_LONG).show()
-            else { fillMode = PhotoPipeline.FillMode.STABILITY; pickPhoto() }
-        }, lp(8))
-        panel.addView(
-            label("Free AI fill runs on your phone with the open MI-GAN model. The paid option sends the photo to Stability AI and uses credits on your own account.", 11f, Ink.textDim, "sans-serif"),
-            lp(10)
-        )
+        panel.addView(glassButton("Choose photo · 3D depth", true) { fillMode = PhotoPipeline.FillMode.DEPTH; pickPhoto() }, lp(16))
+        panel.addView(label("Only for portraits with a clear person standing out:", 11.5f, Ink.textDim, "sans-serif"), lp(14))
+        panel.addView(glassButton("People cut-out · offline fill", false) { fillMode = PhotoPipeline.FillMode.OFFLINE; pickPhoto() }, lp(6))
+        panel.addView(glassButton("People cut-out · free AI fill (80 MB once)", false) { fillMode = PhotoPipeline.FillMode.MIGAN; pickPhoto() }, lp(8))
         photoThumb = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             visibility = View.GONE
@@ -271,13 +256,11 @@ class SetActivity : Activity() {
     }
 
     private fun makePhotoWallpaper(uri: Uri) {
-        val key = keyBox.text.toString().trim()
-        getSharedPreferences("myphoto", MODE_PRIVATE).edit().putString("stability_key", key).apply()
         val (w, h) = screenSize()
         photoStatus.text = "Working…"
         Thread {
             val msg = try {
-                val note = PhotoPipeline.make(this, uri, w, h, fillMode, key) { step ->
+                val note = PhotoPipeline.make(this, uri, w, h, fillMode, null) { step ->
                     runOnUiThread { photoStatus.text = step }
                 }
                 "Done. $note Tap a Set button below."

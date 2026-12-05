@@ -50,6 +50,11 @@ object StillRenderer {
     fun myPhoto(ctx: Context, w: Int, h: Int): Bitmap {
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val bg = BitmapFactory.decodeFile(PhotoPipeline.bgFile(ctx).path)
+        if (bg != null && PhotoPipeline.depthFile(ctx).exists()) {
+            DepthScene.drawPlain(Canvas(out), w.toFloat(), h.toFloat(), bg, paint)
+            bg.recycle()
+            return out
+        }
         val fg = BitmapFactory.decodeFile(PhotoPipeline.fgFile(ctx).path)
         if (bg == null || fg == null) { Canvas(out).drawColor(Color.rgb(20, 28, 32)); return out }
         PhotoScene.draw(Canvas(out), w.toFloat(), h.toFloat(), bg, fg, 0f, 0f, paint)
