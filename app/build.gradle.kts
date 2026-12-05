@@ -21,4 +21,5 @@ android {
 
 dependencies {
     implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.19.2")
 }

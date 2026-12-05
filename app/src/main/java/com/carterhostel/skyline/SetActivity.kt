@@ -139,7 +139,7 @@ class SetActivity : Activity() {
     // ---------- My photo: pick any photo, cut the subject out, rebuild the background, make a 3D wallpaper ----------
 
     private val pickCode = 4711
-    private var wantAi = false
+    private var fillMode = PhotoPipeline.FillMode.OFFLINE
     private lateinit var photoStatus: TextView
     private lateinit var photoThumb: ImageView
     private lateinit var photoSet: LinearLayout
@@ -169,7 +169,11 @@ class SetActivity : Activity() {
         root.addView(photoStatus)
         root.addView(Button(this).apply {
             text = "Pick photo (offline fill, free)"
-            setOnClickListener { wantAi = false; pickPhoto() }
+            setOnClickListener { fillMode = PhotoPipeline.FillMode.OFFLINE; pickPhoto() }
+        })
+        root.addView(Button(this).apply {
+            text = "Pick photo (free AI fill, 80 MB download once)"
+            setOnClickListener { fillMode = PhotoPipeline.FillMode.MIGAN; pickPhoto() }
         })
         keyBox = EditText(this).apply {
             hint = "Stability AI key (only for AI fill)"
@@ -180,14 +184,14 @@ class SetActivity : Activity() {
         }
         root.addView(keyBox)
         root.addView(Button(this).apply {
-            text = "Pick photo (AI fill, uses your key)"
+            text = "Pick photo (paid AI fill, needs your key)"
             setOnClickListener {
                 if (keyBox.text.isNullOrBlank()) Toast.makeText(this@SetActivity, "Paste your Stability AI key above first", Toast.LENGTH_LONG).show()
-                else { wantAi = true; pickPhoto() }
+                else { fillMode = PhotoPipeline.FillMode.STABILITY; pickPhoto() }
             }
         })
         root.addView(TextView(this).apply {
-            text = "AI fill sends this photo to Stability AI and uses credits on your own account. The key stays on this phone."
+            text = "Free AI fill runs on your phone with the open MI-GAN model. The paid option sends the photo to Stability AI and uses credits on your own account."
             textSize = 11f
             setTextColor(Color.rgb(120, 140, 146))
             setPadding(0, 0, 0, (10 * d).toInt())
@@ -251,7 +255,7 @@ class SetActivity : Activity() {
         photoStatus.text = "Working…"
         Thread {
             val msg = try {
-                val note = PhotoPipeline.make(this, uri, w, h, if (wantAi) key else null) { step ->
+                val note = PhotoPipeline.make(this, uri, w, h, fillMode, key) { step ->
                     runOnUiThread { photoStatus.text = step }
                 }
                 "Done. $note Tap a Set button below."

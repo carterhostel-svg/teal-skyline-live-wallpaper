@@ -29,13 +29,14 @@ import kotlin.math.sqrt
  */
 object PhotoPipeline {
     class Failure(msg: String) : Exception(msg)
+    enum class FillMode { OFFLINE, MIGAN, STABILITY }
 
     fun bgFile(ctx: Context) = File(ctx.filesDir, "myphoto_bg.jpg")
     fun fgFile(ctx: Context) = File(ctx.filesDir, "myphoto_fg.png")
     fun exists(ctx: Context) = bgFile(ctx).exists() && fgFile(ctx).exists()
 
     /** Returns a short note for the user ("Offline fill used." etc.). */
-    fun make(ctx: Context, uri: Uri, screenW: Int, screenH: Int, aiKey: String?, progress: (String) -> Unit): String {
+    fun make(ctx: Context, uri: Uri, screenW: Int, screenH: Int, mode: FillMode, aiKey: String?, progress: (String) -> Unit): String {
         val tw = min(screenW, 1080)
         val th = (tw.toFloat() * screenH / screenW).roundToInt()
         progress("Loading photo…")
@@ -94,27 +95,34 @@ object PhotoPipeline {
         }
         var note = "Offline fill used."
 
-        // --- optional: generative fill removes the whole subject from the background ---
-        if (!aiKey.isNullOrBlank()) {
+        // --- optional: AI fill removes the whole subject from the background ---
+        if (mode != FillMode.OFFLINE) {
             try {
-                progress("Asking the AI to repaint the background (can take up to a minute)…")
-                val maskPx = IntArray(n) { if (inS[it] || dOut[it] <= 100) Color.WHITE else Color.BLACK }
-                val maskBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { it.setPixels(maskPx, 0, w, 0, 0, w, h) }
-                val imgBytes = ByteArrayOutputStream().also { photo.compress(Bitmap.CompressFormat.JPEG, 95, it) }.toByteArray()
-                val maskBytes = ByteArrayOutputStream().also { maskBmp.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
-                val out = stabilityInpaint(aiKey.trim(), imgBytes, maskBytes)
-                val gen = BitmapFactory.decodeByteArray(out, 0, out.size) ?: throw Failure("The AI returned something that is not an image.")
-                val genS = if (gen.width != w || gen.height != h) Bitmap.createScaledBitmap(gen, w, h, true) else gen
-                val gp = IntArray(n)
-                genS.getPixels(gp, 0, w, 0, 0, w, h)
+                val fillMask = BooleanArray(n) { inS[it] || dOut[it] <= 100 }
+                val gp: IntArray
+                if (mode == FillMode.MIGAN) {
+                    gp = MiGan.inpaint(ctx, photo, fillMask, progress)
+                } else {
+                    if (aiKey.isNullOrBlank()) throw Failure("no Stability key")
+                    progress("Asking the AI to repaint the background (can take up to a minute)…")
+                    val maskPx = IntArray(n) { if (fillMask[it]) Color.WHITE else Color.BLACK }
+                    val maskBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { it.setPixels(maskPx, 0, w, 0, 0, w, h) }
+                    val imgBytes = ByteArrayOutputStream().also { photo.compress(Bitmap.CompressFormat.JPEG, 95, it) }.toByteArray()
+                    val maskBytes = ByteArrayOutputStream().also { maskBmp.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+                    val out = stabilityInpaint(aiKey.trim(), imgBytes, maskBytes)
+                    val gen = BitmapFactory.decodeByteArray(out, 0, out.size) ?: throw Failure("The AI returned something that is not an image.")
+                    val genS = if (gen.width != w || gen.height != h) Bitmap.createScaledBitmap(gen, w, h, true) else gen
+                    gp = IntArray(n)
+                    genS.getPixels(gp, 0, w, 0, 0, w, h)
+                }
                 for (i in 0 until n) {
                     val wgt = if (inS[i]) 1f else (1f - (sqrt(dOut[i].toFloat()) - 6f) / 6f).coerceIn(0f, 1f)
                     if (wgt <= 0f) continue
                     bgPx[i] = mix(bgPx[i], gp[i], wgt)
                 }
-                note = "AI fill used."
+                note = if (mode == FillMode.MIGAN) "Free AI fill used." else "AI fill used."
             } catch (e: Throwable) {
-                note = "AI fill didn't work (${e.message ?: "unknown error"}), so the offline fill was used."
+                note = "AI fill didn't work (${e.message ?: e.javaClass.simpleName}), so the offline fill was used."
             }
         }
 
