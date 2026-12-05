@@ -4,14 +4,18 @@ import android.app.Activity
 import android.app.WallpaperManager
 import android.content.ComponentName
 import android.content.Intent
-import android.net.Uri
-import android.text.InputType
-import android.widget.EditText
+import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Outline
+import android.graphics.Typeface
+import android.net.Uri
 import android.os.Bundle
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
-import android.widget.Button
+import android.view.ViewGroup
+import android.view.ViewOutlineProvider
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -19,53 +23,91 @@ import android.widget.TextView
 import android.widget.Toast
 
 class SetActivity : Activity() {
+    private val dp get() = resources.displayMetrics.density
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val d = resources.displayMetrics.density
-        val pad = (20 * d).toInt()
-        val root = LinearLayout(this).apply {
+        window.statusBarColor = Ink.bg
+        window.navigationBarColor = Color.rgb(6, 12, 16)
+        val d = dp
+        val photo = BitmapFactory.decodeResource(
+            resources, R.drawable.cliff_photo,
+            BitmapFactory.Options().apply { inSampleSize = 2 }
+        )
+        val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad * 2, pad, pad)
-            setBackgroundColor(Color.rgb(14, 22, 26))
+            clipChildren = false
+            setPadding((20 * d).toInt(), (28 * d).toInt(), (20 * d).toInt(), (28 * d).toInt())
         }
-        root.addView(TextView(this).apply {
-            text = "Skyline 3D"
-            textSize = 28f
-            setTextColor(Color.WHITE)
+        content.addView(label("SKYLINE 3D", 12f, Ink.accent, "sans-serif-medium").apply { letterSpacing = 0.28f })
+        content.addView(label("Live wallpapers", 32f, Ink.text, "sans-serif-light"))
+        content.addView(label("Tilt your phone or swipe between home screens to move the scene.", 14f, Ink.textDim, "sans-serif").apply {
+            setPadding(0, (6 * d).toInt(), 0, (20 * d).toInt())
         })
-        root.addView(TextView(this).apply {
-            text = "Pick a live wallpaper. Tilt your phone or swipe home screens to move the scene."
-            textSize = 14f
-            setTextColor(Color.rgb(170, 190, 196))
-            setPadding(0, (6 * d).toInt(), 0, (16 * d).toInt())
+        content.addView(card("Teal Skyline coupe", "Night skyline with the car in front", R.drawable.car_thumb, SkylineWallpaper::class.java))
+        content.addView(card("Cliff house", "Real depth: near rock moves more than sky", R.drawable.cliff_thumb, CliffWallpaper::class.java))
+        content.addView(card("Beach friends", "Sea and sky shift behind the people", R.drawable.beach_thumb, BeachWallpaper::class.java))
+        myPhotoSection(content)
+        val scroll = ScrollView(this).apply {
+            clipChildren = false
+            clipToPadding = false
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            addView(content, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        setContentView(FrameLayout(this).apply {
+            setBackgroundColor(Ink.bg)
+            addView(BackdropView(this@SetActivity, photo), FrameLayout.LayoutParams(-1, -1))
+            addView(scroll, FrameLayout.LayoutParams(-1, -1))
         })
-        root.addView(card("Teal Skyline coupe", R.drawable.car_thumb, SkylineWallpaper::class.java))
-        root.addView(card("Cliff house", R.drawable.cliff_thumb, CliffWallpaper::class.java))
-        root.addView(card("Beach friends", R.drawable.beach_thumb, BeachWallpaper::class.java))
-        myPhotoSection(root)
-        setContentView(ScrollView(this).apply { addView(root) })
     }
 
-    private fun card(title: String, thumb: Int, service: Class<*>): View {
-        val d = resources.displayMetrics.density
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(0, 0, 0, (22 * d).toInt())
-            addView(ImageView(this@SetActivity).apply {
-                setImageResource(thumb)
-                adjustViewBounds = true
-                maxHeight = (330 * d).toInt()
-            })
-            addView(Button(this@SetActivity).apply {
-                text = "Set $title (live 3D)"
-                setOnClickListener { applyWallpaper(service) }
-            })
-            addView(Button(this@SetActivity).apply {
-                text = "Set $title (static, glass cards)"
-                setOnClickListener { applyStatic(service) }
-            })
+    private fun label(text: String, sp: Float, color: Int, family: String) = TextView(this).apply {
+        this.text = text
+        textSize = sp
+        setTextColor(color)
+        typeface = Typeface.create(family, Typeface.NORMAL)
+    }
+
+    private fun lp(topDp: Int, w: Int = ViewGroup.LayoutParams.MATCH_PARENT, h: Int = ViewGroup.LayoutParams.WRAP_CONTENT) =
+        LinearLayout.LayoutParams(w, h).apply { topMargin = (topDp * dp).toInt() }
+
+    private fun glassButton(text: String, primary: Boolean, onClick: () -> Unit) = GlassButton(this, primary).apply {
+        this.text = text
+        setOnClickListener { onClick() }
+    }
+
+    private fun rounded(view: View, radiusDp: Float) {
+        val r = radiusDp * dp
+        view.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, r) }
         }
+        view.clipToOutline = true
+    }
+
+    private fun roundedImage(res: Int, wDp: Float, hDp: Float) = ImageView(this).apply {
+        setImageResource(res)
+        scaleType = ImageView.ScaleType.CENTER_CROP
+        layoutParams = LinearLayout.LayoutParams((wDp * dp).toInt(), (hDp * dp).toInt())
+        rounded(this, 18f)
+    }
+
+    private fun card(title: String, caption: String, thumb: Int, service: Class<*>): View {
+        val panel = GlassPanel(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        panel.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = (16 * dp).toInt() }
+        panel.addView(roundedImage(thumb, 104f, 188f))
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            setPadding((14 * dp).toInt(), 0, 0, 0)
+        }
+        col.layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        col.addView(label(title, 18f, Ink.text, "sans-serif-medium"))
+        col.addView(label(caption, 12.5f, Ink.textDim, "sans-serif"))
+        col.addView(glassButton("Live 3D", true) { applyWallpaper(service) }, lp(14))
+        col.addView(glassButton("Static · glass cards", false) { applyStatic(service) }, lp(8))
+        panel.addView(col)
+        return panel
     }
 
     /**
@@ -143,7 +185,7 @@ class SetActivity : Activity() {
     private lateinit var photoStatus: TextView
     private lateinit var photoThumb: ImageView
     private lateinit var photoSet: LinearLayout
-    private lateinit var keyBox: EditText
+    private lateinit var keyBox: GlassField
 
     private fun screenSize(): Pair<Int, Int> {
         @Suppress("DEPRECATION")
@@ -152,69 +194,49 @@ class SetActivity : Activity() {
     }
 
     private fun myPhotoSection(root: LinearLayout) {
-        val d = resources.displayMetrics.density
         val prefs = getSharedPreferences("myphoto", MODE_PRIVATE)
-        root.addView(TextView(this).apply {
-            text = "My photo"
-            textSize = 22f
-            setTextColor(Color.WHITE)
-            setPadding(0, (10 * d).toInt(), 0, (4 * d).toInt())
-        })
-        photoStatus = TextView(this).apply {
-            text = "Pick any photo with a person, pet or object standing out. The app cuts the subject out on your phone and rebuilds the background behind it."
-            textSize = 13f
-            setTextColor(Color.rgb(170, 190, 196))
-            setPadding(0, 0, 0, (8 * d).toInt())
-        }
-        root.addView(photoStatus)
-        root.addView(Button(this).apply {
-            text = "Pick photo (offline fill, free)"
-            setOnClickListener { fillMode = PhotoPipeline.FillMode.OFFLINE; pickPhoto() }
-        })
-        root.addView(Button(this).apply {
-            text = "Pick photo (free AI fill, 80 MB download once)"
-            setOnClickListener { fillMode = PhotoPipeline.FillMode.MIGAN; pickPhoto() }
-        })
-        keyBox = EditText(this).apply {
-            hint = "Stability AI key (only for AI fill)"
-            setHintTextColor(Color.rgb(110, 130, 136))
-            setTextColor(Color.WHITE)
+        val (sw, sh) = screenSize()
+        val panel = GlassPanel(this)
+        panel.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = (16 * dp).toInt() }
+        panel.addView(label("My photo", 22f, Ink.text, "sans-serif-medium"))
+        photoStatus = label(
+            "Pick any photo with a person, pet or object standing out. The cut-out happens on your phone, and the background behind it is rebuilt.",
+            13f, Ink.textDim, "sans-serif"
+        )
+        panel.addView(photoStatus, lp(6))
+        panel.addView(glassButton("Choose photo · offline fill (free)", true) { fillMode = PhotoPipeline.FillMode.OFFLINE; pickPhoto() }, lp(16))
+        panel.addView(glassButton("Choose photo · free AI fill (80 MB once)", false) { fillMode = PhotoPipeline.FillMode.MIGAN; pickPhoto() }, lp(8))
+        keyBox = GlassField(this).apply {
+            hint = "Stability AI key (only for the paid option)"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setText(prefs.getString("stability_key", ""))
         }
-        root.addView(keyBox)
-        root.addView(Button(this).apply {
-            text = "Pick photo (paid AI fill, needs your key)"
-            setOnClickListener {
-                if (keyBox.text.isNullOrBlank()) Toast.makeText(this@SetActivity, "Paste your Stability AI key above first", Toast.LENGTH_LONG).show()
-                else { fillMode = PhotoPipeline.FillMode.STABILITY; pickPhoto() }
-            }
-        })
-        root.addView(TextView(this).apply {
-            text = "Free AI fill runs on your phone with the open MI-GAN model. The paid option sends the photo to Stability AI and uses credits on your own account."
-            textSize = 11f
-            setTextColor(Color.rgb(120, 140, 146))
-            setPadding(0, 0, 0, (10 * d).toInt())
-        })
+        panel.addView(keyBox, lp(14))
+        panel.addView(glassButton("Choose photo · paid AI fill (your key)", false) {
+            if (keyBox.text.isNullOrBlank()) Toast.makeText(this, "Paste your Stability AI key above first", Toast.LENGTH_LONG).show()
+            else { fillMode = PhotoPipeline.FillMode.STABILITY; pickPhoto() }
+        }, lp(8))
+        panel.addView(
+            label("Free AI fill runs on your phone with the open MI-GAN model. The paid option sends the photo to Stability AI and uses credits on your own account.", 11f, Ink.textDim, "sans-serif"),
+            lp(10)
+        )
         photoThumb = ImageView(this).apply {
-            adjustViewBounds = true
-            maxHeight = (330 * d).toInt()
+            scaleType = ImageView.ScaleType.CENTER_CROP
             visibility = View.GONE
+            rounded(this, 18f)
         }
-        root.addView(photoThumb)
+        panel.addView(photoThumb, LinearLayout.LayoutParams((150 * dp).toInt(), (150 * dp * sh / sw).toInt()).apply {
+            topMargin = (18 * dp).toInt(); gravity = Gravity.CENTER_HORIZONTAL
+        })
         photoSet = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            clipChildren = false
             visibility = View.GONE
-            addView(Button(this@SetActivity).apply {
-                text = "Set My photo (live 3D)"
-                setOnClickListener { applyWallpaper(MyPhotoWallpaper::class.java) }
-            })
-            addView(Button(this@SetActivity).apply {
-                text = "Set My photo (static, glass cards)"
-                setOnClickListener { applyStatic(MyPhotoWallpaper::class.java) }
-            })
+            addView(glassButton("Set My photo · live 3D", true) { applyWallpaper(MyPhotoWallpaper::class.java) }, lp(14))
+            addView(glassButton("Set My photo · static, glass cards", false) { applyStatic(MyPhotoWallpaper::class.java) }, lp(8))
         }
-        root.addView(photoSet)
+        panel.addView(photoSet)
+        root.addView(panel)
         refreshPhotoThumb()
     }
 
