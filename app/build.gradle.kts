@@ -9,8 +9,22 @@ android {
         applicationId = "com.carterhostel.skyline"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        // each CI build gets a higher number, so Android treats the new APK as an update of the installed app
+        val run = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        versionCode = run
+        versionName = "1.$run"
+    }
+    // one fixed signing key for every build, so new APKs install over the old one instead of needing an uninstall
+    signingConfigs {
+        create("fixed") {
+            storeFile = file("skyline.keystore")
+            storePassword = "skyline-wallpaper"
+            keyAlias = "skyline"
+            keyPassword = "skyline-wallpaper"
+        }
+    }
+    buildTypes {
+        getByName("debug") { signingConfig = signingConfigs.getByName("fixed") }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -22,4 +36,5 @@ android {
 dependencies {
     implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.19.2")
+    implementation("androidx.core:core:1.12.0")
 }

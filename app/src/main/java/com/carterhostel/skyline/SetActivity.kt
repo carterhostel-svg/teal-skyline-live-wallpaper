@@ -26,6 +26,7 @@ class SetActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Updater.promotePending(this)
         window.statusBarColor = Ink.bg
         window.navigationBarColor = Color.rgb(6, 12, 16)
         val d = dp
@@ -43,10 +44,16 @@ class SetActivity : Activity() {
         content.addView(label("Tilt your phone or swipe between home screens to move the scene.", 14f, Ink.textDim, "sans-serif").apply {
             setPadding(0, (6 * d).toInt(), 0, (20 * d).toInt())
         })
+        content.addView(updateBannerView())
         content.addView(card("Teal Skyline coupe", "Night skyline with the car in front", R.drawable.car_thumb, SkylineWallpaper::class.java))
         content.addView(card("Cliff house", "Real depth: near rock moves more than sky", R.drawable.cliff_thumb, CliffWallpaper::class.java))
         content.addView(card("Beach friends", "Sea and sky shift behind the people", R.drawable.beach_thumb, BeachWallpaper::class.java))
         myPhotoSection(content)
+        content.addView(label("Skyline 3D build ${Updater.versionName(this)}", 12f, Ink.textDim, "sans-serif").apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(0, (4 * d).toInt(), 0, (8 * d).toInt())
+        })
+        content.addView(glassButton("Check for updates", false) { checkUpdate(true) }, lp(0))
         val scroll = ScrollView(this).apply {
             clipChildren = false
             clipToPadding = false
@@ -59,6 +66,7 @@ class SetActivity : Activity() {
             addView(BackdropView(this@SetActivity, photo), FrameLayout.LayoutParams(-1, -1))
             addView(scroll, FrameLayout.LayoutParams(-1, -1))
         })
+        checkUpdate(false)
     }
 
     private fun label(text: String, sp: Float, color: Int, family: String) = TextView(this).apply {
@@ -270,6 +278,59 @@ class SetActivity : Activity() {
                 "Something went wrong: ${e.message ?: e.javaClass.simpleName}"
             }
             runOnUiThread { photoStatus.text = msg; refreshPhotoThumb() }
+        }.start()
+    }
+
+    // ---------- In-app updates: the new APK installs over this app, no uninstall needed ----------
+
+    private lateinit var updateBanner: GlassPanel
+    private lateinit var updateText: TextView
+    private var updateInfo: Updater.Info? = null
+
+    private fun updateBannerView(): View {
+        updateBanner = GlassPanel(this)
+        updateBanner.visibility = View.GONE
+        updateBanner.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = (16 * dp).toInt() }
+        updateBanner.addView(label("Update available", 18f, Ink.text, "sans-serif-medium"))
+        updateText = label("", 13f, Ink.textDim, "sans-serif")
+        updateBanner.addView(updateText, lp(4))
+        updateBanner.addView(glassButton("Update now", true) { installUpdate() }, lp(12))
+        return updateBanner
+    }
+
+    private fun checkUpdate(manual: Boolean) {
+        Thread {
+            try {
+                val info = Updater.check()
+                runOnUiThread {
+                    if (info != null && info.stamp != Updater.installedStamp(this)) {
+                        updateInfo = info
+                        updateText.text = "A newer build is ready (${info.mb} MB). It installs over this app, so nothing is lost."
+                        updateBanner.visibility = View.VISIBLE
+                        if (manual) Toast.makeText(this, "Update available", Toast.LENGTH_SHORT).show()
+                    } else if (manual) {
+                        Toast.makeText(this, "You're up to date", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } catch (e: Throwable) {
+                if (manual) runOnUiThread { Toast.makeText(this, "Couldn't check for updates: ${e.message}", Toast.LENGTH_LONG).show() }
+            }
+        }.start()
+    }
+
+    private fun installUpdate() {
+        val info = updateInfo ?: return
+        Thread {
+            try {
+                val apk = Updater.download(this, info) { msg -> runOnUiThread { updateText.text = msg } }
+                runOnUiThread {
+                    if (!Updater.install(this, apk, info)) {
+                        updateText.text = "Allow installs from Skyline 3D in the settings that just opened, come back and tap Update now again."
+                    }
+                }
+            } catch (e: Throwable) {
+                runOnUiThread { updateText.text = "Update failed: ${e.message}" }
+            }
         }.start()
     }
 }
