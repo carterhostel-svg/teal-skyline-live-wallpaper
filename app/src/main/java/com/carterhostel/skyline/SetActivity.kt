@@ -36,6 +36,7 @@ class SetActivity : Activity() {
         Wp("beach", "Beach friends", "Sea and sky shift behind the people", "Layered 3D", R.drawable.beach_thumb, BeachWallpaper::class.java)
     )
     private val myPhotoWp = Wp("myphoto", "My photo", "Made from your own picture", "Your photo", 0, MyPhotoWallpaper::class.java)
+    private val metalWp = Wp("metal", "Metal 3D", "A chrome form that turns as you tilt", "Metal 3D", 0, MetalWallpaper::class.java)
 
     private val dp get() = resources.displayMetrics.density
     private lateinit var lumen: LumenView
@@ -123,7 +124,7 @@ class SetActivity : Activity() {
     private fun thumbBitmap(wp: Wp): Bitmap {
         if (wp.thumb != 0) return BitmapFactory.decodeResource(resources, wp.thumb)
         val (w, h) = screenSize()
-        return StillRenderer.myPhoto(this, 540, (540f * h / w).toInt())
+        return if (wp.id == "metal") StillRenderer.metal(this, 540, (540f * h / w).toInt()) else StillRenderer.myPhoto(this, 540, (540f * h / w).toInt())
     }
 
     private fun thumbView(wp: Wp, wDp: Float, hDp: Float, radius: Float = 20f) = ImageView(this).apply {
@@ -212,7 +213,12 @@ class SetActivity : Activity() {
 
     // ---------- Home ----------
 
-    private fun allWallpapers() = if (PhotoPipeline.exists(this)) catalog + myPhotoWp else catalog
+    private fun allWallpapers(): List<Wp> {
+        val l = ArrayList(catalog)
+        if (MetalStore.exists(this)) l.add(metalWp)
+        if (PhotoPipeline.exists(this)) l.add(myPhotoWp)
+        return l
+    }
 
     private fun wpCard(wp: Wp, wDp: Int): View = GlassPanel(this).apply {
         layoutParams = LinearLayout.LayoutParams((wDp * dp).toInt(), -2).apply { rightMargin = (14 * dp).toInt() }
@@ -381,7 +387,43 @@ class SetActivity : Activity() {
                 addView(glassButton("Open my photo wallpaper", false) { openDetail(myPhotoWp) }, lp(14))
             }
         })
+        c.addView(sectionLabel("Metal Forge"))
+        c.addView(GlassPanel(this).apply {
+            addView(label("Chrome 3D", 20f, Ink.text, "sans-serif-medium"))
+            addView(label("Design a polished chrome form, then turn it into a wallpaper. The metal really rotates as you tilt, and its reflections slide across it.", 13f, Ink.textDim, "sans-serif"), lp(6))
+            addView(glassButton("Open Metal Forge", true) { startActivityForResult(Intent(this@SetActivity, ForgeActivity::class.java), forgeCode) }, lp(16))
+            if (MetalStore.exists(this@SetActivity)) {
+                addView(label("BACKDROP", 11f, Ink.sand, "sans-serif-medium").apply { letterSpacing = 0.2f }, lp(18))
+                val row = LinearLayout(this@SetActivity).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false }
+                val cur = MetalStore.style(this@SetActivity)
+                for ((i, st) in MetalStore.STYLES.withIndex()) {
+                    row.addView(View(this@SetActivity).apply {
+                        layoutParams = LinearLayout.LayoutParams((38 * dp).toInt(), (38 * dp).toInt()).apply { rightMargin = (10 * dp).toInt() }
+                        background = android.graphics.drawable.GradientDrawable(
+                            android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(st.top, st.bottom)
+                        ).apply {
+                            shape = android.graphics.drawable.GradientDrawable.OVAL
+                            setStroke((if (i == cur) 3 else 1) * dp.toInt().coerceAtLeast(1), if (i == cur) Ink.accent else Color.argb(90, 255, 255, 255))
+                        }
+                        setOnClickListener { setMetalBackdrop(i) }
+                    })
+                }
+                addView(row, lp(10))
+                addView(glassButton("Open my metal wallpaper", false) { openDetail(metalWp) }, lp(16))
+            }
+        })
         return scrollPage(c)
+    }
+
+    private val forgeCode = 5150
+
+    private fun setMetalBackdrop(i: Int) {
+        val (sw, sh) = screenSize()
+        Thread {
+            MetalStore.setStyle(this, i)
+            MetalStore.makeBackdrop(this, 720, (720f * sh / sw).toInt(), i)
+            runOnUiThread { rebuildPages() }
+        }.start()
     }
 
     private fun pickPhoto() {
@@ -396,6 +438,7 @@ class SetActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         val uri: Uri? = data?.data
         if (requestCode == pickCode && resultCode == RESULT_OK && uri != null) makePhotoWallpaper(uri)
+        if (requestCode == forgeCode && resultCode == RESULT_OK && MetalStore.exists(this)) { rebuildPages(); openDetail(metalWp) }
     }
 
     private fun makePhotoWallpaper(uri: Uri) {
@@ -445,7 +488,7 @@ class SetActivity : Activity() {
             addView(label("Skyline 3D", 17f, Ink.text, "sans-serif-medium"))
             addView(
                 label(
-                    "Glass: Lumen shader, bending light at every edge. Depth: Depth Anything V2 Small (Apache-2.0). " +
+                    "Glass: Lumen shader, bending light at every edge. Metal: Chrome Forge (three.js). Depth: Depth Anything V2 Small (Apache-2.0). " +
                         "Cut-outs: Google ML Kit. Fill: MI-GAN (MIT). Runtime: ONNX Runtime.",
                     12.5f, Ink.textDim, "sans-serif"
                 ), lp(6)
@@ -552,6 +595,7 @@ class SetActivity : Activity() {
         CliffWallpaper::class.java -> StillRenderer.cliff(this, w, h)
         BeachWallpaper::class.java -> StillRenderer.beach(this, w, h)
         MyPhotoWallpaper::class.java -> StillRenderer.myPhoto(this, w, h)
+        MetalWallpaper::class.java -> StillRenderer.metal(this, w, h)
         else -> StillRenderer.car(this, w, h)
     }
 }

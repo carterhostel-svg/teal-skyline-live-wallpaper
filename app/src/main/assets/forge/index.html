@@ -1,0 +1,1272 @@
+<!doctype html><html data-theme="dark"><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Chrome Forge</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Layout: a framed 3D stage locked to the export aspect ratio with the export bar beneath it; a control rack on the right that stacks below on phones. */
+:root {
+  --bg: #e8ecf3;
+  --panel: #f6f8fc;
+  --panel-2: #ebeff6;
+  --line: #d2d9e5;
+  --fg: #0b111f;
+  --muted: #55607a;
+  --accent: #3550f0;
+  --accent-fg: #ffffff;
+  --focus: rgba(53, 80, 240, 0.32);
+  --danger: #b82339;
+  --ok: #17754a;
+  --frame: #dde3ee;
+  --chk-a: #dfe5ef;
+  --chk-b: #f3f5fa;
+  --f-display: 'Syne', 'Inter', system-ui, sans-serif;
+  --f-body: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --f-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #07090f;
+    --panel: #0e131c;
+    --panel-2: #151b27;
+    --line: #232b3b;
+    --fg: #e8ecf5;
+    --muted: #8793ab;
+    --accent: #8ea1ff;
+    --accent-fg: #0a0f1d;
+    --focus: rgba(142, 161, 255, 0.35);
+    --danger: #ff8091;
+    --ok: #5fd69f;
+    --frame: #0b1017;
+    --chk-a: #121823;
+    --chk-b: #1a2231;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #07090f;
+  --panel: #0e131c;
+  --panel-2: #151b27;
+  --line: #232b3b;
+  --fg: #e8ecf5;
+  --muted: #8793ab;
+  --accent: #8ea1ff;
+  --accent-fg: #0a0f1d;
+  --focus: rgba(142, 161, 255, 0.35);
+  --danger: #ff8091;
+  --ok: #5fd69f;
+  --frame: #0b1017;
+  --chk-a: #121823;
+  --chk-b: #1a2231;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 14px/1.45 var(--f-body);
+  padding-block: 16px 28px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.top { max-width: 1480px; margin: 0 auto 14px; display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; }
+.brand { display: flex; align-items: center; gap: 10px; }
+.brand svg { width: 30px; height: 30px; flex: none; color: var(--fg); }
+.brand h1 { margin: 0; font: 700 22px/1 var(--f-display); letter-spacing: 0.01em; }
+.tag { margin: 0; color: var(--muted); font-size: 13px; }
+
+.app { max-width: 1480px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) 344px; gap: 16px; align-items: start; }
+@media (max-width: 980px) { .app { grid-template-columns: minmax(0, 1fr); } }
+.stagecol { display: grid; gap: 12px; min-width: 0; }
+
+.stagewrap { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 12px; }
+.frame {
+  --ar: 1.7778;
+  position: relative;
+  width: min(100%, calc(68vh * var(--ar)));
+  aspect-ratio: var(--ar);
+  margin-inline: auto;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--frame);
+}
+.frame.chk {
+  background-image: conic-gradient(var(--chk-a) 25%, var(--chk-b) 0 50%, var(--chk-a) 0 75%, var(--chk-b) 0);
+  background-size: 22px 22px;
+}
+#gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+#gl:active { cursor: grabbing; }
+.pill { background: rgba(8, 11, 18, 0.62); color: #f2f5fb; border-radius: 999px; font-size: 12px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.hint { position: absolute; left: 10px; bottom: 10px; padding: 5px 11px; pointer-events: none; max-width: calc(100% - 20px); }
+.tools { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; }
+.tools button { border: 0; padding: 6px 12px; cursor: pointer; }
+.tools button[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); }
+.drop { position: absolute; inset: 8px; border: 2px dashed var(--accent); border-radius: 8px; display: grid; place-items: center; background: rgba(8, 11, 18, 0.55); color: #f2f5fb; font-weight: 600; pointer-events: none; }
+.loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 13px; text-align: center; padding: 16px; }
+
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 14px; display: grid; gap: 12px; min-width: 0; }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+.field { display: grid; gap: 5px; align-content: start; min-width: 0; }
+.field > label, .lbl { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+select, input[type="number"], input[type="text"] {
+  width: 100%; min-width: 0; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
+}
+input[type="text"] { font-family: var(--f-mono); font-size: 12.5px; }
+input[type="color"] { width: 100%; height: 36px; padding: 3px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.pair { display: flex; align-items: center; gap: 8px; }
+.pair > span { color: var(--muted); }
+.check { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; text-transform: none; letter-spacing: 0; color: var(--fg); }
+.check input { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; }
+.actions { display: flex; align-items: center; gap: 12px 16px; flex-wrap: wrap; }
+.muted { color: var(--muted); font-size: 12.5px; }
+.btn { background: var(--panel-2); border: 1px solid var(--line); border-radius: 9px; padding: 8px 14px; cursor: pointer; }
+.btn:hover { border-color: var(--muted); }
+.btn.primary { background: var(--accent); color: var(--accent-fg); border-color: transparent; font-weight: 600; padding: 11px 22px; border-radius: 10px; }
+.btn.primary:hover { filter: brightness(1.06); }
+.btn[disabled] { opacity: 0.55; cursor: progress; }
+.status { margin: 0; min-height: 18px; font-size: 12.5px; color: var(--muted); }
+.status[data-kind="err"] { color: var(--danger); }
+.status[data-kind="ok"] { color: var(--ok); }
+
+.imgwrap { border-radius: 10px; overflow: hidden; display: grid; place-items: center; padding: 10px; border: 1px solid var(--line);
+  background-image: conic-gradient(var(--chk-a) 25%, var(--chk-b) 0 50%, var(--chk-a) 0 75%, var(--chk-b) 0); background-size: 20px 20px; }
+.imgwrap img { max-width: 100%; max-height: 440px; display: block; }
+.resrow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; justify-content: space-between; }
+.mono { font-family: var(--f-mono); font-size: 12px; color: var(--muted); }
+
+.panel { display: grid; gap: 10px; min-width: 0; }
+@media (min-width: 981px) { .panel { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow-y: auto; padding-right: 2px; } }
+details.sec { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+details.sec > summary {
+  list-style: none; cursor: pointer; padding: 13px 14px; display: flex; justify-content: space-between; align-items: center;
+  font: 700 12px/1 var(--f-display); letter-spacing: 0.14em; text-transform: uppercase;
+}
+details.sec > summary::-webkit-details-marker { display: none; }
+details.sec > summary::after { content: ""; width: 7px; height: 7px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); margin-right: 3px; transition: transform 0.15s; }
+details.sec[open] > summary::after { transform: rotate(225deg); }
+.sec .body { padding: 0 14px 14px; display: grid; gap: 14px; }
+.group { display: grid; gap: 10px; }
+
+.tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.tile { display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 8px 4px 7px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; cursor: pointer; font-size: 11.5px; line-height: 1.2; text-align: center; }
+.tile canvas { width: 72px; height: 54px; max-width: 100%; }
+.tile:hover { border-color: var(--muted); }
+.tile[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--focus); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 7px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 999px; padding: 5px 11px 5px 6px; cursor: pointer; font-size: 12.5px; }
+.chip i { width: 14px; height: 14px; border-radius: 50%; display: block; border: 1px solid rgba(0, 0, 0, 0.25); }
+.chip.plain { padding: 5px 11px; }
+.chip:hover { border-color: var(--muted); }
+.chip[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--focus); }
+
+.row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 8px; align-items: center; }
+.row label { font-size: 12.5px; }
+.row output { font: 500 11.5px var(--f-mono); color: var(--muted); }
+.row input[type="range"] { grid-column: 1 / -1; }
+input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 22px; background: transparent; margin: 0; cursor: pointer; }
+input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 4px; background: var(--line); }
+input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: var(--fg); margin-top: -6px; border: 2px solid var(--panel); }
+input[type="range"]::-moz-range-track { height: 4px; border-radius: 4px; background: var(--line); }
+input[type="range"]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: var(--fg); border: 2px solid var(--panel); }
+
+.custom { display: grid; gap: 8px; }
+.custom .f { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 8px; align-items: center; }
+.custom .f span { font: 500 12px var(--f-mono); color: var(--muted); }
+.err { color: var(--danger); font-size: 12px; min-height: 16px; margin: 0; }
+.note { font-size: 12px; color: var(--muted); margin: 0; }
+.filebtn { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.foot { max-width: 1480px; margin: 14px auto 0; color: var(--muted); font-size: 12px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<script src="three.min.js"></script>
+<script src="OrbitControls.js"></script>
+<script src="BufferGeometryUtils.js"></script>
+<script src="GLTFLoader.js"></script>
+<script src="OBJLoader.js"></script>
+<script src="STLLoader.js"></script>
+
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M9 4.5c5-2.6 12.6.2 12 6.6-.6 6.2-8.8 9-14 7.3"/>
+      <path d="M7 18.4c-3.6-1.8-3-7 1.8-8.2 4.2-1 7.6 2.4 6.6 6.6-1 4.4 2 8.6 6.8 8.8"/>
+    </svg>
+    <h1>Chrome Forge</h1>
+  </div>
+  <p class="tag">Polished metal forms, rendered in 3D and exported as presentation-ready PNG.</p>
+</header>
+
+<main class="app">
+  <section class="stagecol" aria-label="Preview and export">
+    <div class="stagewrap">
+      <div class="frame chk" id="frame">
+        <canvas id="gl" aria-label="3D preview of the metal form"></canvas>
+        <div class="loading" id="loading">Starting the renderer…</div>
+        <div class="tools">
+          <button type="button" class="pill" id="resetView">Reset view</button>
+          <button type="button" class="pill" id="spinBtn" aria-pressed="false">Spin</button>
+        </div>
+        <div class="hint pill">Drag to orbit · Scroll to zoom · Right-drag to pan</div>
+        <div class="drop" id="dropMsg" hidden>Drop a .glb, .gltf, .obj or .stl file</div>
+      </div>
+    </div>
+
+    <section class="card" aria-label="Export PNG">
+      <div class="fields">
+        <div class="field">
+          <label for="sizeSel">Size</label>
+          <select id="sizeSel"></select>
+        </div>
+        <div class="field" id="customSize" hidden>
+          <label for="wIn">Custom pixels</label>
+          <div class="pair">
+            <input id="wIn" type="number" min="64" max="8192" step="1" inputmode="numeric" aria-label="Width in pixels">
+            <span>×</span>
+            <input id="hIn" type="number" min="64" max="8192" step="1" inputmode="numeric" aria-label="Height in pixels">
+          </div>
+        </div>
+        <div class="field">
+          <label for="bgSel">Background</label>
+          <select id="bgSel">
+            <option value="transparent">Transparent</option>
+            <option value="solid">Solid color</option>
+            <option value="gradient">Vertical gradient</option>
+          </select>
+        </div>
+        <div class="field" id="bgColors" hidden>
+          <label for="c1">Colors</label>
+          <div class="pair">
+            <input type="color" id="c1" value="#ffffff" aria-label="Background color">
+            <input type="color" id="c2" value="#c8d3ea" aria-label="Gradient end color">
+          </div>
+        </div>
+        <div class="field">
+          <label for="ssSel">Quality</label>
+          <select id="ssSel">
+            <option value="1">Draft · 1×</option>
+            <option value="2" selected>High · 2× supersampled</option>
+            <option value="4">Ultra · 4× supersampled</option>
+          </select>
+        </div>
+        <div class="field">
+          <label class="check"><input type="checkbox" id="crop"> Crop tightly to the object</label>
+          <div class="pair" id="padRow" hidden>
+            <input type="number" id="pad" min="0" max="40" step="1" value="4" aria-label="Padding around the object in percent">
+            <span>% padding</span>
+          </div>
+        </div>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn primary" id="wpBtn">Make 3D wallpaper</button>
+        <button type="button" class="btn" id="exportBtn">Export PNG</button>
+        <span class="muted" id="outInfo"></span>
+      </div>
+      <p class="status" id="status" role="status" aria-live="polite"></p>
+    </section>
+
+    <section class="card" id="result" aria-label="Exported image" hidden>
+      <div class="imgwrap" id="imgWrap"><img id="resImg" alt="The exported PNG"></div>
+      <div class="resrow">
+        <span class="mono" id="resMeta"></span>
+        <span class="actions">
+          <button type="button" class="btn primary" id="saveBtn">Save PNG</button>
+          <button type="button" class="btn" id="copyBtn">Copy image</button>
+        </span>
+      </div>
+      <p class="note">If the save button does nothing, press and hold or right-click the image above and choose Save image.</p>
+    </section>
+  </section>
+
+  <aside class="panel" aria-label="Controls">
+    <details class="sec" open>
+      <summary>Form</summary>
+      <div class="body">
+        <div class="tiles" id="tiles"></div>
+        <div class="group" id="params"></div>
+        <div class="group" id="common"></div>
+
+        <div class="custom" id="customBox" hidden>
+          <span class="lbl">Formula, u runs 0 to 1, t = 2π·u</span>
+          <div class="f"><span>x</span><input type="text" id="cx" maxlength="200" spellcheck="false" aria-label="x formula"></div>
+          <div class="f"><span>y</span><input type="text" id="cy" maxlength="200" spellcheck="false" aria-label="y formula"></div>
+          <div class="f"><span>z</span><input type="text" id="cz" maxlength="200" spellcheck="false" aria-label="z formula"></div>
+          <label class="check"><input type="checkbox" id="cclosed" checked> Closed loop (no end caps)</label>
+          <div class="chips" id="cex"></div>
+          <p class="err" id="cerr" role="alert"></p>
+          <p class="note">Functions like sin, cos, abs, pow, sqrt and the constant pi are available.</p>
+        </div>
+
+        <div class="group" id="importBox" hidden>
+          <p class="note" id="importInfo">No model loaded yet.</p>
+          <label class="check"><input type="checkbox" id="smooth" checked> Smooth shading</label>
+          <button type="button" class="btn" id="importAgain">Choose another file…</button>
+        </div>
+        <input type="file" id="file" class="filebtn" accept=".glb,.gltf,.obj,.stl" tabindex="-1" aria-hidden="true">
+      </div>
+    </details>
+
+    <details class="sec" open>
+      <summary>Material</summary>
+      <div class="body">
+        <div class="chips" id="matChips"></div>
+        <div class="field"><label for="tint">Tint</label><input type="color" id="tint" value="#dce4f0"></div>
+        <div class="group" id="matSliders"></div>
+      </div>
+    </details>
+
+    <details class="sec" open>
+      <summary>Light</summary>
+      <div class="body">
+        <div class="chips" id="envChips"></div>
+        <div class="group" id="lightSliders"></div>
+      </div>
+    </details>
+
+    <details class="sec">
+      <summary>Pose</summary>
+      <div class="body">
+        <div class="group" id="poseSliders"></div>
+      </div>
+    </details>
+  </aside>
+</main>
+<p class="foot">Exports render the full-resolution view first, then downsample for clean edges. Imported models stay on your device.</p>
+
+<script>
+/* Pure geometry helpers: tube meshes with rounded caps along any 3D path. */
+window.CFMath = (function () {
+  'use strict';
+  var TAU = Math.PI * 2;
+  function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+  function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+  function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+  function len(a) { return Math.sqrt(dot(a, a)); }
+  function norm(a) { var l = len(a); return l < 1e-12 ? null : [a[0] / l, a[1] / l, a[2] / l]; }
+  function rot(v, k, th) {
+    var c = Math.cos(th), s = Math.sin(th), kv = cross(k, v), kd = dot(k, v) * (1 - c);
+    return [v[0] * c + kv[0] * s + k[0] * kd, v[1] * c + kv[1] * s + k[1] * kd, v[2] * c + kv[2] * s + k[2] * kd];
+  }
+  function clamp(v, a, b) { return Math.min(b, Math.max(a, v)); }
+
+  function frames(pt, segs, closed) {
+    var T = [], N = [], B = [], d = 1e-4, i;
+    for (i = 0; i <= segs; i++) {
+      var u = i / segs, a = u - d, b = u + d;
+      if (closed) { a = ((a % 1) + 1) % 1; b = ((b % 1) + 1) % 1; } else { a = Math.max(0, a); b = Math.min(1, b); }
+      var t = norm(sub(pt(b), pt(a)));
+      T.push(t || (i ? T[i - 1] : [1, 0, 0]));
+    }
+    var ax = Math.abs(T[0][0]), ay = Math.abs(T[0][1]), az = Math.abs(T[0][2]), v = [1, 0, 0], mn = ax;
+    if (ay <= mn) { mn = ay; v = [0, 1, 0]; }
+    if (az <= mn) { v = [0, 0, 1]; }
+    var n0 = norm(cross(T[0], norm(cross(T[0], v))));
+    N.push(n0); B.push(cross(T[0], n0));
+    for (i = 1; i <= segs; i++) {
+      var n = N[i - 1].slice(), ax2 = cross(T[i - 1], T[i]);
+      if (len(ax2) > 1e-9) {
+        ax2 = norm(ax2);
+        n = rot(n, ax2, Math.acos(clamp(dot(T[i - 1], T[i]), -1, 1)));
+      }
+      N.push(n); B.push(cross(T[i], n));
+    }
+    if (closed) {
+      var th = Math.acos(clamp(dot(N[0], N[segs]), -1, 1)) / segs;
+      if (dot(T[0], cross(N[0], N[segs])) > 0) th = -th;
+      for (i = 1; i <= segs; i++) {
+        N[i] = rot(N[i], T[i], th * i);
+        B[i] = cross(T[i], N[i]);
+      }
+    }
+    return { T: T, N: N, B: B };
+  }
+
+  function buildTube(pt, o) {
+    var segs = o.segs, radial = o.radial, closed = !!o.closed, taper = o.taper || 0, radius = o.radius, i, a, k;
+    var P = [], R = [];
+    for (i = 0; i <= segs; i++) {
+      var u = i / segs;
+      P.push(pt(u));
+      var m = closed ? 1 - taper * 0.5 * (1 - Math.cos(TAU * u)) : (1 - taper) + taper * Math.pow(Math.sin(Math.PI * u), 0.6);
+      R.push(radius * m);
+    }
+    var F = frames(pt, segs, closed), T = F.T, N = F.N, B = F.B;
+    var capN = closed ? 0 : 16, rings = segs + 1 + 2 * capN;
+    var pos = new Float32Array(rings * radial * 3), nor = new Float32Array(rings * radial * 3);
+    var cs = new Float32Array(radial), sn = new Float32Array(radial);
+    for (a = 0; a < radial; a++) { cs[a] = Math.cos(a / radial * TAU); sn[a] = Math.sin(a / radial * TAU); }
+    var ri = 0;
+    function emit(idx, phi, sgn) {
+      var c = P[idx], t = T[idx], n = N[idx], b = B[idx], r = R[idx];
+      var sp = Math.sin(phi), cp = Math.cos(phi), rr = r * sp;
+      var ox = c[0] + sgn * t[0] * r * cp, oy = c[1] + sgn * t[1] * r * cp, oz = c[2] + sgn * t[2] * r * cp;
+      for (var q = 0; q < radial; q++) {
+        var dx = cs[q] * n[0] + sn[q] * b[0], dy = cs[q] * n[1] + sn[q] * b[1], dz = cs[q] * n[2] + sn[q] * b[2];
+        var w = (ri * radial + q) * 3;
+        pos[w] = ox + rr * dx; pos[w + 1] = oy + rr * dy; pos[w + 2] = oz + rr * dz;
+        nor[w] = sgn * t[0] * cp + sp * dx; nor[w + 1] = sgn * t[1] * cp + sp * dy; nor[w + 2] = sgn * t[2] * cp + sp * dz;
+      }
+      ri++;
+    }
+    for (k = 0; k < capN; k++) emit(0, (k / capN) * Math.PI / 2, -1);
+    for (i = 0; i <= segs; i++) emit(i, Math.PI / 2, 1);
+    for (k = 1; k <= capN; k++) emit(segs, Math.PI / 2 - (k / capN) * Math.PI / 2, 1);
+    var idx = new Uint32Array((rings - 1) * radial * 6), p = 0;
+    for (var j = 0; j < rings - 1; j++) {
+      for (a = 0; a < radial; a++) {
+        var a2 = (a + 1) % radial;
+        var v0 = j * radial + a, v1 = (j + 1) * radial + a, v2 = (j + 1) * radial + a2, v3 = j * radial + a2;
+        idx[p++] = v0; idx[p++] = v2; idx[p++] = v1;
+        idx[p++] = v0; idx[p++] = v3; idx[p++] = v2;
+      }
+    }
+    return { pos: pos, nor: nor, idx: idx };
+  }
+
+  /* Centers a path and scales it so its farthest point sits 1.5 units from the origin. */
+  function normalizeFn(raw) {
+    var n = 600, i, mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9], pts = [];
+    for (i = 0; i <= n; i++) {
+      var p = raw(i / n); pts.push(p);
+      for (var k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], p[k]); mx[k] = Math.max(mx[k], p[k]); }
+    }
+    var c = [(mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2, (mn[2] + mx[2]) / 2], r = 0;
+    for (i = 0; i < pts.length; i++) r = Math.max(r, len(sub(pts[i], c)));
+    var s = r > 1e-9 ? 1.5 / r : 1;
+    return { fn: function (u) { var q = raw(u); return [(q[0] - c[0]) * s, (q[1] - c[1]) * s, (q[2] - c[2]) * s]; }, scale: s };
+  }
+  return { buildTube: buildTube, normalizeFn: normalizeFn, TAU: TAU };
+})();
+</script>
+
+<script>
+(function () {
+  'use strict';
+  var TAU = Math.PI * 2, D = Math.PI / 180;
+  var CF = window.CFMath;
+  function $(s, r) { return (r || document).querySelector(s); }
+  function el(tag, cls, txt) { var e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; }
+  function clamp(v, a, b) { return Math.min(b, Math.max(a, v)); }
+
+  var loadingEl = $('#loading'), statusEl = $('#status'), frame = $('#frame');
+  function say(msg, kind) { statusEl.textContent = msg || ''; statusEl.dataset.kind = kind || ''; }
+
+  if (!window.THREE || !THREE.OrbitControls) {
+    loadingEl.textContent = 'The 3D library did not load. Check your connection and reload.';
+    return;
+  }
+
+  /* ---------- Renderer, scene, camera ---------- */
+  var renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas: $('#gl'), antialias: true, alpha: true, powerPreference: 'high-performance' });
+  } catch (e) {
+    loadingEl.textContent = 'WebGL is not available in this browser, so the 3D preview cannot start.';
+    return;
+  }
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1;
+  renderer.setClearColor(0x000000, 0);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+
+  var scene = new THREE.Scene();
+  var camera = new THREE.PerspectiveCamera(28, 16 / 9, 0.1, 200);
+  camera.position.set(0, 0, 9);
+  var controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true; controls.dampingFactor = 0.08; controls.rotateSpeed = 0.9;
+  controls.minDistance = 1.5; controls.maxDistance = 40;
+  var pmrem = new THREE.PMREMGenerator(renderer);
+
+  var holder = new THREE.Group(), modelGroup = new THREE.Group();
+  holder.add(modelGroup); scene.add(holder);
+
+  var chromeMat = new THREE.MeshPhysicalMaterial({ color: 0xdce4f0, metalness: 1, roughness: 0.04, envMapIntensity: 1.2 });
+
+  var dirty = true;
+  function invalidate() { dirty = true; }
+  controls.addEventListener('change', invalidate);
+
+  /* ---------- State ---------- */
+  var S = {
+    preset: 'coil', params: {}, thick: 0.055, taper: 0, quality: 3,
+    cx: '(2 + cos(7*t)) * cos(2*t)', cy: '(2 + cos(7*t)) * sin(2*t)', cz: 'sin(7*t) * 1.1', cclosed: true, customFn: null,
+    smooth: true,
+    mat: 'chrome', tint: '#dce4f0', metal: 1, rough: 0.04, envI: 1.2, cc: 0,
+    envName: 'horizon', envRot: 0, exposure: 1,
+    scale: 1, rot: [0, 0, 0], spin: false, spinSpeed: 25,
+    size: '1080x1920', W: 1080, H: 1920, bg: 'transparent', c1: '#ffffff', c2: '#c8d3ea', ss: 2, crop: false, pad: 4
+  };
+  var spinAngle = 0, modelRadius = 1.7, importSource = null, importName = '';
+
+  /* ---------- Shape presets ---------- */
+  var COIL = [[425, 80, 0], [500, 18, .05], [590, 45, .1], [628, 150, .15], [610, 260, .22], [545, 370, .3], [440, 480, .34], [300, 580, .3], [150, 665, .2], [45, 665, .05], [15, 590, -.1], [75, 500, -.22], [210, 410, -.3], [360, 340, -.32], [470, 320, -.3], [532, 375, -.34], [565, 470, -.3], [555, 580, -.22], [500, 690, -.08], [410, 790, .05], [330, 855, .14], [300, 890, .14], [305, 925, 0], [350, 935, -.15], [420, 870, -.24], [520, 775, -.18], [650, 722, -.08], [800, 722, 0], [940, 780, .06], [1040, 880, .1], [1095, 1010, .12], [1108, 1130, .12], [1095, 1230, .1]];
+  var coilBase = COIL.map(function (p) { return new THREE.Vector3((p[0] - 560) / 500, -(p[1] - 640) / 500, p[2]); });
+
+  var PRESETS = {
+    coil: {
+      name: 'Ribbon Coil', kind: 'curve', closed: false, thick: 0.055, tilt: [0, 0, 0],
+      params: [{ k: 'depth', label: 'Depth', min: 0, max: 2.5, step: 0.05, val: 1 }],
+      fn: function (u, P) {
+        var pts = coilBase.map(function (v) { return new THREE.Vector3(v.x, v.y, v.z * P.depth); });
+        var c = new THREE.CatmullRomCurve3(pts, false, 'centripetal'), p = c.getPoint(u);
+        return [p.x, p.y, p.z];
+      }
+    },
+    trefoil: {
+      name: 'Trefoil Knot', kind: 'curve', closed: true, thick: 0.1, tilt: [0.5, -0.3, 0], params: [],
+      fn: function (u) { var t = u * TAU; return [Math.sin(t) + 2 * Math.sin(2 * t), Math.cos(t) - 2 * Math.cos(2 * t), -Math.sin(3 * t)]; }
+    },
+    torusknot: {
+      name: 'Torus Knot', kind: 'curve', closed: true, thick: 0.06, tilt: [0.9, 0.2, 0],
+      params: [{ k: 'p', label: 'Windings', min: 1, max: 7, step: 1, val: 3 }, { k: 'q', label: 'Twists', min: 1, max: 9, step: 1, val: 4 }],
+      fn: function (u, P) { var t = u * TAU, r = 2 + Math.cos(P.q * t); return [r * Math.cos(P.p * t), r * Math.sin(P.p * t), Math.sin(P.q * t)]; }
+    },
+    figure8: {
+      name: 'Figure-8 Knot', kind: 'curve', closed: true, thick: 0.06, tilt: [0.7, 0, 0], params: [],
+      fn: function (u) { var t = u * TAU, r = 2 + Math.cos(2 * t); return [r * Math.cos(3 * t), r * Math.sin(3 * t), 1.3 * Math.sin(4 * t)]; }
+    },
+    helix: {
+      name: 'Spring', kind: 'curve', closed: false, thick: 0.045, tilt: [0.35, 0, -0.5],
+      params: [{ k: 'turns', label: 'Turns', min: 2, max: 14, step: 1, val: 6 }, { k: 'height', label: 'Height', min: 1, max: 8, step: 0.1, val: 4.2 }],
+      fn: function (u, P) { var t = u * P.turns * TAU; return [Math.cos(t), (u - 0.5) * P.height, Math.sin(t)]; }
+    },
+    infinity: {
+      name: 'Infinity', kind: 'curve', closed: true, thick: 0.07, tilt: [0.5, 0, 0],
+      params: [{ k: 'depth', label: 'Depth', min: 0, max: 2, step: 0.05, val: 0.7 }],
+      fn: function (u, P) { var t = u * TAU, s = Math.sin(t), c = Math.cos(t), d = 1 + s * s; return [2 * c / d, 2 * s * c / d, P.depth * s]; }
+    },
+    lissajous: {
+      name: 'Lissajous', kind: 'curve', closed: true, thick: 0.05, tilt: [0, 0, 0],
+      params: [{ k: 'a', label: 'Frequency X', min: 1, max: 6, step: 1, val: 3 }, { k: 'b', label: 'Frequency Y', min: 1, max: 6, step: 1, val: 2 }, { k: 'c', label: 'Frequency Z', min: 1, max: 8, step: 1, val: 5 }],
+      fn: function (u, P) { var t = u * TAU; return [1.6 * Math.sin(P.a * t + 1.57), 1.2 * Math.sin(P.b * t), Math.sin(P.c * t)]; }
+    },
+    wave: {
+      name: 'Wave Ribbon', kind: 'curve', closed: false, thick: 0.05, tilt: [0.25, -0.2, 0],
+      params: [{ k: 'waves', label: 'Waves', min: 1, max: 5, step: 0.5, val: 2 }, { k: 'amp', label: 'Amplitude', min: 0.2, max: 2, step: 0.05, val: 1 }],
+      fn: function (u, P) { var t = u * TAU * P.waves; return [(u - 0.5) * 5, Math.sin(t) * P.amp, Math.sin(t * 0.5 + 0.8) * P.amp * 0.6]; }
+    },
+    swirl: {
+      name: 'Swirl', kind: 'curve', closed: false, thick: 0.04, tilt: [-0.7, 0.3, 0],
+      params: [{ k: 'turns', label: 'Turns', min: 1, max: 5, step: 0.5, val: 2.5 }, { k: 'depth', label: 'Depth', min: 0, max: 4, step: 0.1, val: 1.2 }],
+      fn: function (u, P) { var a = P.turns * TAU * u, r = 0.25 + u * 1.7; return [r * Math.cos(a), r * Math.sin(a), (u - 0.5) * P.depth]; }
+    },
+    loops: {
+      name: 'Loop Ribbon', kind: 'curve', closed: false, thick: 0.05, tilt: [0.2, -0.15, 0],
+      params: [{ k: 'loops', label: 'Loops', min: 1, max: 6, step: 1, val: 3 }, { k: 'depth', label: 'Depth', min: 0, max: 1.5, step: 0.05, val: 0.6 }],
+      fn: function (u, P) { var t = (u - 0.5) * TAU * P.loops; return [0.55 * t - 1.25 * Math.sin(t), -1.25 * Math.cos(t), P.depth * Math.sin(t)]; }
+    },
+    rings: {
+      name: 'Orbit Rings', kind: 'mesh', thick: 0.04, tilt: [0.3, -0.4, 0],
+      params: [{ k: 'count', label: 'Rings', min: 2, max: 5, step: 1, val: 3 }],
+      build: function () {
+        var g = new THREE.Group(), n = S.params.count, tr = S.thick * 1.5;
+        for (var i = 0; i < n; i++) {
+          var R = 1.45 * (0.4 + 0.6 * (n === 1 ? 1 : i / (n - 1)));
+          var m = new THREE.Mesh(new THREE.TorusGeometry(R, tr, 48, 220), chromeMat);
+          if (i === 0) m.rotation.set(0, 0, 0); else if (i === 1) m.rotation.set(Math.PI / 2, 0, 0); else if (i === 2) m.rotation.set(0, Math.PI / 2, 0); else m.rotation.set(0.6 * i, 0.9 * i, 0.3 * i);
+          g.add(m);
+        }
+        modelRadius = 1.45 + tr;
+        return g;
+      }
+    },
+    blob: {
+      name: 'Chrome Blob', kind: 'mesh', thick: 0, tilt: [0, 0, 0],
+      params: [{ k: 'amp', label: 'Distortion', min: 0, max: 0.9, step: 0.01, val: 0.38 }, { k: 'freq', label: 'Detail', min: 0.5, max: 3.5, step: 0.05, val: 1.5 }, { k: 'seed', label: 'Variation', min: 0, max: 20, step: 0.1, val: 3 }],
+      build: function () {
+        var geo = new THREE.SphereGeometry(1, 200, 100), pos = geo.attributes.position, nor = geo.attributes.normal;
+        var amp = S.params.amp, fr = S.params.freq, sd = S.params.seed;
+        function surf(x, y, z) {
+          var f = amp * (0.5 * Math.sin(fr * 2.1 * x + 1.3 + sd) * Math.sin(fr * 1.7 * y + 0.4 + sd * 0.7) + 0.35 * Math.sin(fr * 2.6 * z + 2.1 + sd * 1.3) * Math.cos(fr * 1.3 * x + sd * 0.5) + 0.2 * Math.sin(fr * 3 * (x + y + z) + sd));
+          var r = 1.35 * (1 + f);
+          return [x * r, y * r, z * r];
+        }
+        function unit(a) { var l = Math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]); return [a[0] / l, a[1] / l, a[2] / l]; }
+        function cr(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+        var eps = 1e-3, maxR = 0;
+        for (var i = 0; i < pos.count; i++) {
+          var d = unit([pos.getX(i), pos.getY(i), pos.getZ(i)]);
+          var helper = Math.abs(d[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+          var t1 = unit(cr(d, helper)), t2 = cr(d, t1);
+          var p0 = surf(d[0], d[1], d[2]);
+          var d1 = unit([d[0] + eps * t1[0], d[1] + eps * t1[1], d[2] + eps * t1[2]]);
+          var d2 = unit([d[0] + eps * t2[0], d[1] + eps * t2[1], d[2] + eps * t2[2]]);
+          var p1 = surf(d1[0], d1[1], d1[2]), p2 = surf(d2[0], d2[1], d2[2]);
+          var n = unit(cr([p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]], [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]]));
+          if (n[0] * d[0] + n[1] * d[1] + n[2] * d[2] < 0) n = [-n[0], -n[1], -n[2]];
+          pos.setXYZ(i, p0[0], p0[1], p0[2]); nor.setXYZ(i, n[0], n[1], n[2]);
+          maxR = Math.max(maxR, Math.sqrt(p0[0] * p0[0] + p0[1] * p0[1] + p0[2] * p0[2]));
+        }
+        geo.computeBoundingSphere();
+        modelRadius = maxR;
+        return new THREE.Mesh(geo, chromeMat);
+      }
+    },
+    custom: { name: 'Your Formula', kind: 'curve', closed: true, thick: 0.06, tilt: [0.3, 0, 0], params: [] },
+    import: { name: 'Import Model', kind: 'import', thick: 0, tilt: [0, 0, 0], params: [] }
+  };
+  var ORDER = ['coil', 'trefoil', 'torusknot', 'figure8', 'helix', 'infinity', 'lissajous', 'wave', 'swirl', 'loops', 'rings', 'blob', 'custom', 'import'];
+  function defaultParams(P) { var o = {}; (P.params || []).forEach(function (p) { o[p.k] = p.val; }); return o; }
+
+  /* ---------- Materials ---------- */
+  var MATS = {
+    chrome: { name: 'Chrome', tint: '#dce4f0', metal: 1, rough: 0.04, envI: 1.2, cc: 0 },
+    gunmetal: { name: 'Gunmetal', tint: '#8f98a8', metal: 1, rough: 0.07, envI: 1.4, cc: 0 },
+    mirror: { name: 'Mirror', tint: '#ffffff', metal: 1, rough: 0, envI: 1, cc: 0 },
+    satin: { name: 'Satin', tint: '#d3d9e3', metal: 1, rough: 0.3, envI: 1.2, cc: 0 },
+    gold: { name: 'Gold', tint: '#f3c46d', metal: 1, rough: 0.07, envI: 1.2, cc: 0 },
+    rose: { name: 'Rose Gold', tint: '#f0ad9a', metal: 1, rough: 0.08, envI: 1.2, cc: 0 },
+    copper: { name: 'Copper', tint: '#e58a63', metal: 1, rough: 0.12, envI: 1.2, cc: 0 },
+    obsidian: { name: 'Obsidian', tint: '#171a22', metal: 1, rough: 0.02, envI: 1.7, cc: 1 },
+    pearl: { name: 'Pearl', tint: '#f1ece6', metal: 0.55, rough: 0.14, envI: 1.1, cc: 1 },
+    glass: { name: 'Glass', tint: '#ffffff', metal: 0, rough: 0.02, envI: 1.4, cc: 0, glass: true }
+  };
+  function applyMaterial() {
+    chromeMat.color.set(S.tint);
+    chromeMat.metalness = S.metal; chromeMat.roughness = S.rough; chromeMat.envMapIntensity = S.envI;
+    chromeMat.clearcoat = S.cc; chromeMat.clearcoatRoughness = 0.04;
+    var g = !!(MATS[S.mat] && MATS[S.mat].glass);
+    chromeMat.transmission = g ? 1 : 0; chromeMat.thickness = g ? 0.6 : 0; chromeMat.ior = g ? 1.5 : 1.5;
+    chromeMat.needsUpdate = true;
+    invalidate();
+  }
+
+  /* ---------- Environments (reflections) ---------- */
+  function makeSky(stops) {
+    var st = stops.map(function (s) { return { y: s[0], c: new THREE.Color(s[1]).multiplyScalar(s[2]) }; });
+    var geo = new THREE.SphereGeometry(40, 96, 96), pos = geo.attributes.position, col = new Float32Array(pos.count * 3), c = new THREE.Color();
+    for (var i = 0; i < pos.count; i++) {
+      var y = pos.getY(i) / 40, k = 0;
+      while (k < st.length - 2 && y > st[k + 1].y) k++;
+      var a = st[k], b = st[k + 1], t = clamp((y - a.y) / ((b.y - a.y) || 1), 0, 1);
+      c.copy(a.c).lerp(b.c, t);
+      col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    return new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, depthWrite: false }));
+  }
+  function rect(w, h, hex, k, pos) {
+    var m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(hex).multiplyScalar(k), side: THREE.DoubleSide }));
+    m.position.set(pos[0], pos[1], pos[2]); m.lookAt(0, 0, 0); return m;
+  }
+  function orb(r, hex, k, pos) {
+    var m = new THREE.Mesh(new THREE.SphereGeometry(r, 24, 16), new THREE.MeshBasicMaterial({ color: new THREE.Color(hex).multiplyScalar(k) }));
+    m.position.set(pos[0], pos[1], pos[2]); return m;
+  }
+  var ENVS = {
+    horizon: {
+      name: 'Horizon Ice', build: function (g) {
+        g.add(makeSky([[-1, '#4a72b4', 0.75], [-0.35, '#86aadb', 1.2], [-0.05, '#e4eefc', 2.4], [0.0, '#05070d', 0.3], [0.4, '#020409', 1], [1, '#000102', 1]]));
+        g.add(rect(5, 16, '#ffffff', 9, [-9, 3, 6]));
+        g.add(rect(3, 14, '#cfe2ff', 7, [10, 2, -3]));
+        g.add(rect(14, 3, '#ffffff', 6, [0, 12, 2]));
+      }
+    },
+    studio: {
+      name: 'Softbox Studio', build: function (g) {
+        g.add(makeSky([[-1, '#06070a', 1], [0, '#11141b', 1], [1, '#1b202b', 1]]));
+        g.add(rect(16, 9, '#ffffff', 7, [0, 13, 3]));
+        g.add(rect(6, 10, '#fff0dc', 6, [-11, 4, 5]));
+        g.add(rect(2.5, 13, '#dbe8ff', 8, [11, 2, 2]));
+        g.add(rect(14, 2, '#ffffff', 6, [0, 3, -12]));
+        g.add(rect(12, 6, '#8fa0c0', 1.5, [0, -10, 4]));
+      }
+    },
+    sunset: {
+      name: 'Sunset', build: function (g) {
+        g.add(makeSky([[-1, '#1a0a1e', 0.6], [-0.2, '#8a2d52', 1], [-0.03, '#ff9a55', 3], [0.02, '#ffb36a', 3.5], [0.12, '#d96a7a', 1.4], [0.45, '#5a2f78', 0.8], [1, '#0b1033', 0.6]]));
+        g.add(orb(1.4, '#fff1d0', 30, [-12, 1.6, -15]));
+        g.add(rect(12, 2, '#ffd9a8', 4, [6, 5, 10]));
+      }
+    },
+    neon: {
+      name: 'Neon Night', build: function (g) {
+        g.add(makeSky([[-1, '#05050a', 1], [1, '#06060c', 1]]));
+        g.add(rect(3, 14, '#ff2bd6', 7, [-10, 3, 4]));
+        g.add(rect(3, 14, '#18e0ff', 7, [10, 2, 2]));
+        g.add(rect(14, 1.4, '#ffffff', 12, [0, 12, 0]));
+        g.add(rect(14, 5, '#6a2bff', 2, [0, -10, 3]));
+      }
+    },
+    overcast: {
+      name: 'Soft Cloud', build: function (g) {
+        g.add(makeSky([[-1, '#59647a', 1], [0, '#aab5c8', 1.3], [1, '#e8eef8', 1.8]]));
+        g.add(rect(20, 12, '#ffffff', 3, [0, 13, 0]));
+      }
+    }
+  };
+  var envRT = null;
+  function buildEnv(size) {
+    var es = new THREE.Scene(), root = new THREE.Group();
+    ENVS[S.envName].build(root); root.rotation.y = S.envRot * D; es.add(root);
+    var rt;
+    try {
+      var cubeRT = new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType, generateMipmaps: false });
+      var cam = new THREE.CubeCamera(0.1, 200, cubeRT);
+      cam.update(renderer, es);
+      rt = pmrem.fromCubemap(cubeRT.texture);
+      cubeRT.dispose();
+    } catch (e) {
+      rt = pmrem.fromScene(es, 0);
+    }
+    es.traverse(function (o) { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+    if (envRT) envRT.dispose();
+    envRT = rt; scene.environment = rt.texture;
+    invalidate();
+  }
+  var envQ = false;
+  function queueEnv() { if (envQ) return; envQ = true; requestAnimationFrame(function () { envQ = false; buildEnv(512); }); }
+
+  /* ---------- Model building ---------- */
+  function disposeGroup(g) {
+    g.traverse(function (o) { if (o.geometry) o.geometry.dispose(); });
+    while (g.children.length) g.remove(g.children[0]);
+  }
+  var QUALITY = [{ segs: 200, radial: 24 }, { segs: 420, radial: 32 }, { segs: 720, radial: 48 }, { segs: 1000, radial: 64 }, { segs: 1500, radial: 80 }];
+  function meshFromTube(t) {
+    var g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(t.pos, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(t.nor, 3));
+    g.setIndex(new THREE.BufferAttribute(t.idx, 1));
+    g.computeBoundingSphere();
+    return new THREE.Mesh(g, chromeMat);
+  }
+  function buildImported() {
+    var g = new THREE.Group(), tris = 0;
+    importSource.updateMatrixWorld(true);
+    importSource.traverse(function (o) {
+      if (!o.isMesh || !o.geometry) return;
+      var geo = o.geometry.clone();
+      geo.applyMatrix4(o.matrixWorld);
+      if (S.smooth) {
+        Object.keys(geo.attributes).forEach(function (k) { if (k !== 'position') geo.deleteAttribute(k); });
+        try { if (THREE.BufferGeometryUtils && THREE.BufferGeometryUtils.mergeVertices) geo = THREE.BufferGeometryUtils.mergeVertices(geo, 1e-4); } catch (e) { }
+        geo.computeVertexNormals();
+      } else if (!geo.attributes.normal) geo.computeVertexNormals();
+      tris += (geo.index ? geo.index.count : geo.attributes.position.count) / 3;
+      g.add(new THREE.Mesh(geo, chromeMat));
+    });
+    var box = new THREE.Box3().setFromObject(g), c = box.getCenter(new THREE.Vector3()), r = 0;
+    g.traverse(function (o) {
+      if (!o.isMesh) return;
+      var p = o.geometry.attributes.position;
+      for (var i = 0; i < p.count; i++) { var dx = p.getX(i) - c.x, dy = p.getY(i) - c.y, dz = p.getZ(i) - c.z; r = Math.max(r, dx * dx + dy * dy + dz * dz); }
+    });
+    r = Math.sqrt(r) || 1;
+    var s = 1.5 / r, outer = new THREE.Group();
+    g.position.set(-c.x * s, -c.y * s, -c.z * s); g.scale.setScalar(s);
+    outer.add(g);
+    modelRadius = 1.5;
+    $('#importInfo').textContent = importName + ' · ' + Math.round(tris).toLocaleString('en-US') + ' triangles';
+    return outer;
+  }
+  function rebuildModel() {
+    disposeGroup(modelGroup);
+    var P = PRESETS[S.preset];
+    try {
+      if (S.preset === 'import') {
+        if (importSource) modelGroup.add(buildImported());
+      } else if (P.kind === 'mesh') {
+        modelGroup.add(P.build());
+      } else {
+        var raw;
+        if (S.preset === 'custom') { if (!S.customFn) compileCustom(); raw = S.customFn; }
+        else raw = function (u) { return P.fn(u, S.params); };
+        if (raw) {
+          var nf = CF.normalizeFn(raw), q = QUALITY[S.quality - 1];
+          var closed = S.preset === 'custom' ? S.cclosed : P.closed;
+          var tube = CF.buildTube(nf.fn, { radius: S.thick * 1.5, taper: S.taper, segs: q.segs, radial: q.radial, closed: closed });
+          modelGroup.add(meshFromTube(tube));
+          modelRadius = 1.5 + S.thick * 1.5;
+        }
+      }
+    } catch (e) { say('Could not build this shape: ' + e.message, 'err'); }
+    invalidate();
+  }
+  var rebuildQ = false;
+  function queueRebuild() { if (rebuildQ) return; rebuildQ = true; requestAnimationFrame(function () { rebuildQ = false; rebuildModel(); }); }
+
+  /* ---------- Custom formula ---------- */
+  function compileCustom() {
+    var err = $('#cerr');
+    try {
+      var f = new Function('u', 't', 'M', 'pi', 'with (M) { return [(' + S.cx + '), (' + S.cy + '), (' + S.cz + ')]; }');
+      for (var i = 0; i <= 40; i++) {
+        var v = f(i / 40, i / 40 * TAU, Math, Math.PI);
+        if (!v || v.length !== 3 || !isFinite(v[0]) || !isFinite(v[1]) || !isFinite(v[2])) throw new Error('The formula must return finite numbers for every u from 0 to 1.');
+      }
+      S.customFn = function (u) { return f(u, u * TAU, Math, Math.PI); };
+      err.textContent = '';
+      return true;
+    } catch (e) { err.textContent = e.message; return false; }
+  }
+
+  /* ---------- Pose and camera ---------- */
+  function applyPose() {
+    holder.rotation.set(S.rot[0] * D, S.rot[1] * D + spinAngle, S.rot[2] * D);
+    holder.scale.setScalar(S.scale);
+    invalidate();
+  }
+  function fitDistance() {
+    var R = modelRadius * S.scale * 1.08, vf = camera.fov * D / 2, hf = Math.atan(Math.tan(vf) * camera.aspect);
+    return R / Math.sin(Math.min(vf, hf));
+  }
+  function reframe(resetDir) {
+    var dir = resetDir ? new THREE.Vector3(0, 0, 1) : camera.position.clone().sub(controls.target).normalize();
+    if (dir.lengthSq() < 0.5) dir.set(0, 0, 1);
+    controls.target.set(0, 0, 0);
+    camera.position.copy(dir.multiplyScalar(fitDistance()));
+    camera.lookAt(0, 0, 0); controls.update(); invalidate();
+  }
+
+  /* ---------- UI helpers ---------- */
+  var ui = {};
+  function slider(parent, id, label, min, max, step, get, set, fmt) {
+    var row = el('div', 'row'), lab = el('label', null, label), out = el('output'), inp = el('input');
+    inp.type = 'range'; inp.id = 's-' + id; inp.min = min; inp.max = max; inp.step = step; lab.htmlFor = inp.id;
+    function show() { out.textContent = fmt ? fmt(+inp.value) : String(+(+inp.value).toFixed(3)); }
+    inp.addEventListener('input', function () { set(+inp.value); show(); });
+    row.appendChild(lab); row.appendChild(out); row.appendChild(inp); parent.appendChild(row);
+    var api = { row: row, sync: function () { inp.value = get(); show(); } };
+    api.sync(); ui[id] = api; return api;
+  }
+  function pct(v) { return Math.round(v * 100) + '%'; }
+  function deg(v) { return Math.round(v) + '°'; }
+
+  /* Shape sliders */
+  var commonBox = $('#common'), paramsBox = $('#params');
+  slider(commonBox, 'thick', 'Thickness', 0.01, 0.25, 0.005, function () { return S.thick; }, function (v) { S.thick = v; queueRebuild(); }, function (v) { return pct(v / 0.25); });
+  slider(commonBox, 'taper', 'End taper', 0, 0.85, 0.01, function () { return S.taper; }, function (v) { S.taper = v; queueRebuild(); }, pct);
+  slider(commonBox, 'quality', 'Smoothness', 1, 5, 1, function () { return S.quality; }, function (v) { S.quality = v; queueRebuild(); }, function (v) { return ['Low', 'Medium', 'Good', 'High', 'Max'][v - 1]; });
+
+  function renderParams() {
+    paramsBox.textContent = '';
+    var P = PRESETS[S.preset];
+    (P.params || []).forEach(function (p) {
+      slider(paramsBox, 'p-' + p.k, p.label, p.min, p.max, p.step, function () { return S.params[p.k]; }, function (v) { S.params[p.k] = v; queueRebuild(); }, p.step >= 1 ? function (v) { return String(v); } : function (v) { return v.toFixed(2); });
+    });
+  }
+  function updateVisibility() {
+    var P = PRESETS[S.preset], curve = P.kind === 'curve';
+    ui.thick.row.hidden = !(curve || S.preset === 'rings');
+    ui.taper.row.hidden = !curve;
+    ui.quality.row.hidden = !curve;
+    $('#customBox').hidden = S.preset !== 'custom';
+    $('#importBox').hidden = S.preset !== 'import';
+    var tiles = document.querySelectorAll('.tile');
+    for (var i = 0; i < tiles.length; i++) tiles[i].setAttribute('aria-pressed', String(tiles[i].dataset.k === S.preset));
+  }
+  function syncAll() { Object.keys(ui).forEach(function (k) { if (ui[k].sync) ui[k].sync(); }); }
+
+  function selectPreset(key) {
+    var P = PRESETS[key];
+    S.preset = key; S.params = defaultParams(P);
+    if (P.thick) S.thick = P.thick;
+    S.taper = 0;
+    S.rot = (P.tilt || [0, 0, 0]).map(function (r) { return Math.round(r / D); });
+    spinAngle = 0;
+    renderParams(); updateVisibility(); syncAll();
+    if (key === 'custom') compileCustom();
+    rebuildModel(); applyPose(); reframe(false);
+  }
+
+  /* Thumbnails */
+  function shapePaths(key) {
+    var P = PRESETS[key], out = [], i, n;
+    if (P.kind === 'curve') {
+      var par = defaultParams(P); n = P.closed ? 180 : 160;
+      var pts = []; for (i = 0; i <= n; i++) pts.push(P.fn(i / n, par));
+      out.push({ pts: pts });
+    } else if (key === 'rings') {
+      var rots = [[0, 0, 0], [Math.PI / 2, 0, 0], [0, Math.PI / 2, 0]];
+      for (var r = 0; r < 3; r++) {
+        var R = 1.45 * (0.4 + 0.3 * r), pr = [], e = new THREE.Euler(rots[r][0], rots[r][1], rots[r][2]);
+        for (i = 0; i <= 90; i++) { var a = i / 90 * TAU, v = new THREE.Vector3(R * Math.cos(a), R * Math.sin(a), 0).applyEuler(e); pr.push([v.x, v.y, v.z]); }
+        out.push({ pts: pr });
+      }
+    } else if (key === 'blob') {
+      var bp = []; for (i = 0; i <= 90; i++) { var b = i / 90 * TAU; bp.push([Math.cos(b) * (1 + 0.28 * Math.sin(3 * b + 0.6) + 0.12 * Math.sin(5 * b)), Math.sin(b) * (1 + 0.28 * Math.sin(3 * b + 0.6) + 0.12 * Math.sin(5 * b)), 0]); }
+      out.push({ pts: bp, fill: true });
+    }
+    return out;
+  }
+  function drawThumb(cv, key) {
+    cv.width = 144; cv.height = 108;
+    var c = cv.getContext('2d'), W = 144, H = 108;
+    c.lineCap = 'round'; c.lineJoin = 'round';
+    function stroke(path, close) {
+      c.beginPath(); path.forEach(function (p, i) { if (i) c.lineTo(p[0], p[1]); else c.moveTo(p[0], p[1]); });
+      if (close) c.closePath();
+      c.strokeStyle = '#1f2733'; c.lineWidth = 10; c.stroke();
+      c.strokeStyle = '#e6eefb'; c.lineWidth = 5; c.stroke();
+    }
+    if (key === 'custom') {
+      c.font = 'italic 700 46px Georgia, serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.lineWidth = 7; c.strokeStyle = '#1f2733'; c.strokeText('ƒ(t)', W / 2, H / 2 + 2);
+      c.fillStyle = '#e6eefb'; c.fillText('ƒ(t)', W / 2, H / 2 + 2); return;
+    }
+    if (key === 'import') {
+      var hex = []; for (var k = 0; k < 6; k++) { var an = (30 + 60 * k) * D; hex.push([W / 2 + 34 * Math.cos(an), H / 2 + 34 * Math.sin(an)]); }
+      stroke(hex, true); stroke([[W / 2, H / 2], hex[1]], false); stroke([[W / 2, H / 2], hex[3]], false); stroke([[W / 2, H / 2], hex[5]], false); return;
+    }
+    var P = PRESETS[key], shapes = shapePaths(key);
+    var tilt = new THREE.Euler(P.tilt[0], P.tilt[1], P.tilt[2]), view = key === 'coil' ? new THREE.Euler(0, 0, 0) : new THREE.Euler(0.35, -0.5, 0);
+    var all = [], mnx = 1e9, mny = 1e9, mxx = -1e9, mxy = -1e9;
+    shapes.forEach(function (s) {
+      var q = s.pts.map(function (p) { var v = new THREE.Vector3(p[0], p[1], p[2]).applyEuler(tilt).applyEuler(view); mnx = Math.min(mnx, v.x); mxx = Math.max(mxx, v.x); mny = Math.min(mny, v.y); mxy = Math.max(mxy, v.y); return [v.x, v.y]; });
+      all.push({ q: q, fill: s.fill });
+    });
+    var m = 14, sc = Math.min((W - 2 * m) / ((mxx - mnx) || 1), (H - 2 * m) / ((mxy - mny) || 1)), cx = (mnx + mxx) / 2, cy = (mny + mxy) / 2;
+    all.forEach(function (s) {
+      var path = s.q.map(function (p) { return [W / 2 + (p[0] - cx) * sc, H / 2 - (p[1] - cy) * sc]; });
+      if (s.fill) {
+        var gr = c.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, '#f3f7ff'); gr.addColorStop(0.55, '#5c6f8f'); gr.addColorStop(1, '#161c27');
+        c.beginPath(); path.forEach(function (p, i) { if (i) c.lineTo(p[0], p[1]); else c.moveTo(p[0], p[1]); }); c.closePath(); c.fillStyle = gr; c.fill();
+      } else stroke(path, false);
+    });
+  }
+  var tilesBox = $('#tiles');
+  ORDER.forEach(function (key) {
+    var b = el('button', 'tile'); b.type = 'button'; b.dataset.k = key; b.setAttribute('aria-pressed', 'false');
+    var cv = el('canvas'); b.appendChild(cv); b.appendChild(el('span', null, PRESETS[key].name));
+    drawThumb(cv, key);
+    b.addEventListener('click', function () {
+      if (key === 'import') { if (importSource) selectPreset('import'); $('#file').click(); } else selectPreset(key);
+    });
+    tilesBox.appendChild(b);
+  });
+
+  /* Custom formula UI */
+  ['cx', 'cy', 'cz'].forEach(function (id) {
+    var inp = $('#' + id); inp.value = S[id];
+    inp.addEventListener('input', function () { S[id] = inp.value; if (compileCustom()) queueRebuild(); });
+  });
+  $('#cclosed').addEventListener('change', function (e) { S.cclosed = e.target.checked; queueRebuild(); });
+  [['Torus spiral', '(2 + cos(7*t)) * cos(2*t)', '(2 + cos(7*t)) * sin(2*t)', 'sin(7*t) * 1.1', true],
+   ['Rose loop', '2 * cos(3*t) * cos(t)', '2 * cos(3*t) * sin(t)', '0.7 * sin(6*t)', true],
+   ['Wavy ring', '(2 + 0.4*sin(9*t)) * cos(t)', '(2 + 0.4*sin(9*t)) * sin(t)', '0.5 * cos(9*t)', true],
+   ['Open S-curve', '(u - 0.5) * 5', '1.4 * sin(2*t)', '0.9 * cos(t)', false]].forEach(function (ex) {
+    var b = el('button', 'chip plain', ex[0]); b.type = 'button';
+    b.addEventListener('click', function () {
+      S.cx = ex[1]; S.cy = ex[2]; S.cz = ex[3]; S.cclosed = ex[4];
+      $('#cx').value = S.cx; $('#cy').value = S.cy; $('#cz').value = S.cz; $('#cclosed').checked = S.cclosed;
+      if (compileCustom()) queueRebuild();
+    });
+    $('#cex').appendChild(b);
+  });
+
+  /* Material UI */
+  var matChips = $('#matChips');
+  Object.keys(MATS).forEach(function (key) {
+    var m = MATS[key], b = el('button', 'chip'); b.type = 'button'; b.dataset.k = key; b.setAttribute('aria-pressed', String(key === S.mat));
+    var sw = el('i'); sw.style.background = 'radial-gradient(circle at 30% 28%, #ffffff 0%, ' + m.tint + ' 42%, #12161e 100%)';
+    b.appendChild(sw); b.appendChild(document.createTextNode(m.name));
+    b.addEventListener('click', function () {
+      var p = MATS[key]; S.mat = key; S.tint = p.tint; S.metal = p.metal; S.rough = p.rough; S.envI = p.envI; S.cc = p.cc;
+      $('#tint').value = S.tint; syncAll(); applyMaterial();
+      var cs = matChips.children; for (var i = 0; i < cs.length; i++) cs[i].setAttribute('aria-pressed', String(cs[i].dataset.k === key));
+    });
+    matChips.appendChild(b);
+  });
+  $('#tint').addEventListener('input', function (e) { S.tint = e.target.value; applyMaterial(); });
+  var ms = $('#matSliders');
+  slider(ms, 'rough', 'Roughness', 0, 1, 0.01, function () { return S.rough; }, function (v) { S.rough = v; applyMaterial(); }, pct);
+  slider(ms, 'metal', 'Metalness', 0, 1, 0.01, function () { return S.metal; }, function (v) { S.metal = v; applyMaterial(); }, pct);
+  slider(ms, 'envI', 'Reflection strength', 0, 3, 0.05, function () { return S.envI; }, function (v) { S.envI = v; applyMaterial(); }, function (v) { return v.toFixed(2); });
+  slider(ms, 'cc', 'Clear coat', 0, 1, 0.01, function () { return S.cc; }, function (v) { S.cc = v; applyMaterial(); }, pct);
+
+  /* Light UI */
+  var envChips = $('#envChips');
+  Object.keys(ENVS).forEach(function (key) {
+    var b = el('button', 'chip plain', ENVS[key].name); b.type = 'button'; b.dataset.k = key; b.setAttribute('aria-pressed', String(key === S.envName));
+    b.addEventListener('click', function () {
+      S.envName = key; queueEnv();
+      var cs = envChips.children; for (var i = 0; i < cs.length; i++) cs[i].setAttribute('aria-pressed', String(cs[i].dataset.k === key));
+    });
+    envChips.appendChild(b);
+  });
+  var ls = $('#lightSliders');
+  slider(ls, 'envRot', 'Rotate reflections', 0, 360, 1, function () { return S.envRot; }, function (v) { S.envRot = v; queueEnv(); }, deg);
+  slider(ls, 'exposure', 'Exposure', 0.4, 2.2, 0.01, function () { return S.exposure; }, function (v) { S.exposure = v; renderer.toneMappingExposure = v; invalidate(); }, function (v) { return v.toFixed(2); });
+
+  /* Pose UI */
+  var ps = $('#poseSliders');
+  slider(ps, 'scale', 'Size in frame', 0.4, 1.6, 0.01, function () { return S.scale; }, function (v) { S.scale = v; applyPose(); }, pct);
+  slider(ps, 'rotx', 'Rotate X', -180, 180, 1, function () { return S.rot[0]; }, function (v) { S.rot[0] = v; applyPose(); }, deg);
+  slider(ps, 'roty', 'Rotate Y', -180, 180, 1, function () { return S.rot[1]; }, function (v) { S.rot[1] = v; applyPose(); }, deg);
+  slider(ps, 'rotz', 'Rotate Z', -180, 180, 1, function () { return S.rot[2]; }, function (v) { S.rot[2] = v; applyPose(); }, deg);
+  slider(ps, 'spinSpeed', 'Spin speed', 5, 120, 1, function () { return S.spinSpeed; }, function (v) { S.spinSpeed = v; }, function (v) { return v + '°/s'; });
+
+  $('#resetView').addEventListener('click', function () { spinAngle = 0; applyPose(); reframe(true); });
+  $('#spinBtn').addEventListener('click', function () { S.spin = !S.spin; this.setAttribute('aria-pressed', String(S.spin)); });
+
+  /* ---------- Import models ---------- */
+  function loadModel(file) {
+    if (!file) return;
+    var ext = (file.name.split('.').pop() || '').toLowerCase();
+    if (['glb', 'gltf', 'obj', 'stl'].indexOf(ext) < 0) { say('Use a .glb, .gltf, .obj or .stl file.', 'err'); return; }
+    if (file.size > 120 * 1024 * 1024) { say('That file is over 120 MB. Try a lighter model.', 'err'); return; }
+    say('Reading ' + file.name + '…');
+    var fr = new FileReader();
+    fr.onerror = function () { say('The file could not be read.', 'err'); };
+    fr.onload = function () {
+      function done(obj) {
+        importSource = obj; importName = file.name; say('Loaded ' + file.name + '.', 'ok');
+        selectPreset('import');
+      }
+      function fail(e) { say('That model could not be opened' + (e && e.message ? ': ' + e.message : '.'), 'err'); }
+      try {
+        if (ext === 'stl') {
+          var geo = new THREE.STLLoader().parse(fr.result);
+          done(new THREE.Mesh(geo, chromeMat));
+        } else if (ext === 'obj') {
+          done(new THREE.OBJLoader().parse(fr.result));
+        } else {
+          new THREE.GLTFLoader().parse(fr.result, '', function (gltf) { done(gltf.scene); }, fail);
+        }
+      } catch (e) { fail(e); }
+    };
+    if (ext === 'obj') fr.readAsText(file); else fr.readAsArrayBuffer(file);
+  }
+  $('#file').addEventListener('change', function (e) { loadModel(e.target.files[0]); e.target.value = ''; });
+  $('#importAgain').addEventListener('click', function () { $('#file').click(); });
+  $('#smooth').addEventListener('change', function (e) { S.smooth = e.target.checked; queueRebuild(); });
+  var dropMsg = $('#dropMsg');
+  ['dragenter', 'dragover'].forEach(function (n) { frame.addEventListener(n, function (e) { e.preventDefault(); dropMsg.hidden = false; }); });
+  ['dragleave', 'drop'].forEach(function (n) { frame.addEventListener(n, function (e) { e.preventDefault(); dropMsg.hidden = true; }); });
+  frame.addEventListener('drop', function (e) { if (e.dataTransfer && e.dataTransfer.files[0]) loadModel(e.dataTransfer.files[0]); });
+
+  /* ---------- Export settings UI ---------- */
+  var SIZES = {
+    '1920x1080': ['Slide 16:9 · 1920 × 1080', 1920, 1080],
+    '3840x2160': ['Slide 4K · 3840 × 2160', 3840, 2160],
+    '2048x2048': ['Square · 2048 × 2048', 2048, 2048],
+    '1600x2000': ['Portrait 4:5 · 1600 × 2000', 1600, 2000],
+    '1080x1920': ['Story 9:16 · 1080 × 1920', 1080, 1920],
+    'custom': ['Custom size…', 0, 0]
+  };
+  var sizeSel = $('#sizeSel');
+  Object.keys(SIZES).forEach(function (k) { var o = el('option', null, SIZES[k][0]); o.value = k; sizeSel.appendChild(o); });
+  sizeSel.value = S.size;
+  function applySize() {
+    if (S.size !== 'custom') { S.W = SIZES[S.size][1]; S.H = SIZES[S.size][2]; }
+    $('#customSize').hidden = S.size !== 'custom';
+    $('#wIn').value = S.W; $('#hIn').value = S.H;
+    frame.style.setProperty('--ar', (S.W / S.H).toFixed(4));
+    updateOutInfo();
+  }
+  function updateOutInfo() {
+    $('#outInfo').textContent = S.crop ? 'Output is cropped to the object, up to ' + S.W + ' × ' + S.H + ' px' : 'Output ' + S.W + ' × ' + S.H + ' px';
+  }
+  sizeSel.addEventListener('change', function () { S.size = sizeSel.value; applySize(); });
+  function readDim(inp, key) { var v = clamp(Math.round(+inp.value) || 0, 64, 8192); S[key] = v; inp.value = v; applySize(); }
+  $('#wIn').addEventListener('change', function (e) { readDim(e.target, 'W'); });
+  $('#hIn').addEventListener('change', function (e) { readDim(e.target, 'H'); });
+  function applyBg() {
+    frame.classList.toggle('chk', S.bg === 'transparent');
+    frame.style.background = S.bg === 'solid' ? S.c1 : S.bg === 'gradient' ? 'linear-gradient(180deg, ' + S.c1 + ', ' + S.c2 + ')' : '';
+    $('#bgColors').hidden = S.bg === 'transparent';
+    $('#c2').hidden = S.bg !== 'gradient';
+  }
+  $('#bgSel').addEventListener('change', function (e) { S.bg = e.target.value; applyBg(); });
+  $('#c1').addEventListener('input', function (e) { S.c1 = e.target.value; applyBg(); });
+  $('#c2').addEventListener('input', function (e) { S.c2 = e.target.value; applyBg(); });
+  $('#ssSel').addEventListener('change', function (e) { S.ss = +e.target.value; });
+  $('#crop').addEventListener('change', function (e) { S.crop = e.target.checked; $('#padRow').hidden = !S.crop; updateOutInfo(); });
+  $('#pad').addEventListener('change', function (e) { S.pad = clamp(+e.target.value || 0, 0, 40); e.target.value = S.pad; });
+
+  /* ---------- PNG export ---------- */
+  function newCanvas(w, h) { var c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
+  function renderLayer(W, H, ssWanted) {
+    var caps = renderer.capabilities, lim = Math.min(caps.maxTextureSize || 4096, caps.maxRenderbufferSize || 4096, 8192);
+    if (W > lim || H > lim) throw new Error('This device can render up to ' + lim + ' px per side. Choose a smaller size.');
+    var ss = ssWanted;
+    while (ss > 1 && (W * ss > lim || H * ss > lim || W * ss * H * ss > 40e6)) ss /= 2;
+    var prev = renderer.getSize(new THREE.Vector2()), prevPR = renderer.getPixelRatio(), prevAspect = camera.aspect, prevFov = camera.fov;
+    var tv = Math.tan(prevFov * D / 2), th = tv * prevAspect, ea = W / H;
+    var src, w = W * ss, h = H * ss, left = ss;
+    try {
+      renderer.setPixelRatio(1);
+      renderer.setSize(w, h, false);
+      camera.fov = 2 * Math.atan(Math.max(tv, th / ea)) / D; camera.aspect = ea; camera.updateProjectionMatrix();
+      renderer.render(scene, camera);
+      src = renderer.domElement;
+      while (left > 1) {
+        var c = newCanvas(w / 2, h / 2), x = c.getContext('2d');
+        x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
+        x.drawImage(src, 0, 0, w / 2, h / 2);
+        src = c; w /= 2; h /= 2; left /= 2;
+      }
+      if (src === renderer.domElement) { var c1 = newCanvas(W, H); c1.getContext('2d').drawImage(src, 0, 0); src = c1; }
+    } finally {
+      renderer.setPixelRatio(prevPR); renderer.setSize(prev.x, prev.y, false);
+      camera.fov = prevFov; camera.aspect = prevAspect; camera.updateProjectionMatrix();
+      invalidate();
+    }
+    return src;
+  }
+  function alphaBounds(c) {
+    var w = c.width, h = c.height, d = c.getContext('2d').getImageData(0, 0, w, h).data, x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (var y = 0; y < h; y++) {
+      var row = y * w * 4;
+      for (var x = 0; x < w; x++) {
+        if (d[row + x * 4 + 3] > 8) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; y1 = y; }
+      }
+    }
+    return x1 < 0 ? null : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+  }
+  function compose(layer) {
+    var cw = layer.width, ch = layer.height, ox = 0, oy = 0;
+    if (S.crop) {
+      var b = alphaBounds(layer);
+      if (b) { var pad = Math.round(Math.max(b.w, b.h) * S.pad / 100); cw = b.w + 2 * pad; ch = b.h + 2 * pad; ox = pad - b.x; oy = pad - b.y; }
+    }
+    var out = newCanvas(cw, ch), x = out.getContext('2d');
+    if (S.bg === 'solid') { x.fillStyle = S.c1; x.fillRect(0, 0, cw, ch); }
+    else if (S.bg === 'gradient') { var g = x.createLinearGradient(0, 0, 0, ch); g.addColorStop(0, S.c1); g.addColorStop(1, S.c2); x.fillStyle = g; x.fillRect(0, 0, cw, ch); }
+    x.drawImage(layer, ox, oy);
+    return out;
+  }
+  function toBlob(c) { return new Promise(function (res, rej) { c.toBlob(function (b) { b ? res(b) : rej(new Error('The browser could not encode the PNG.')); }, 'image/png'); }); }
+  function nextFrame() { return new Promise(function (r) { requestAnimationFrame(function () { setTimeout(r, 30); }); }); }
+  function fmtBytes(n) { return n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; }
+
+  var last = null, exporting = false;
+  var isMobile = /Mobi|Android/i.test(navigator.userAgent || '');
+  async function exportPNG() {
+    if (exporting) return;
+    exporting = true;
+    var btn = $('#exportBtn'); btn.disabled = true; btn.textContent = 'Rendering…';
+    say('Rendering at full resolution…');
+    await nextFrame();
+    var bigEnv = false;
+    try {
+      var W = S.W, H = S.H;
+      if (Math.max(W, H) >= 2400 && !isMobile && (renderer.capabilities.maxTextureSize || 0) >= 8192) { try { buildEnv(1024); bigEnv = true; } catch (e) { } }
+      var layer = renderLayer(W, H, S.ss);
+      if (bigEnv) { bigEnv = false; buildEnv(512); }
+      var out = compose(layer), blob = await toBlob(out);
+      if (last && last.url) URL.revokeObjectURL(last.url);
+      var url = URL.createObjectURL(blob);
+      last = { blob: blob, url: url, w: out.width, h: out.height, name: 'chrome-forge-' + S.preset + '-' + out.width + 'x' + out.height + '.png' };
+      var img = $('#resImg');
+      img.onerror = function () { img.onerror = null; try { img.src = out.toDataURL('image/png'); } catch (e) { } };
+      img.src = url;
+      $('#result').hidden = false;
+      $('#imgWrap').style.background = S.bg === 'transparent' ? '' : 'var(--panel-2)';
+      $('#resMeta').textContent = 'PNG · ' + out.width + ' × ' + out.height + ' px · ' + fmtBytes(blob.size) + (S.bg === 'transparent' ? ' · transparent' : '');
+      say('Rendered. Choose Save PNG to keep it.', 'ok');
+      $('#result').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      await savePNG();
+    } catch (e) {
+      say('Export failed: ' + (e && e.message ? e.message : 'unknown error') + '. Try a smaller size or lower quality.', 'err');
+    } finally {
+      if (bigEnv) { try { buildEnv(512); } catch (e) { } }
+      exporting = false; btn.disabled = false; btn.textContent = 'Export PNG';
+    }
+  }
+  async function savePNG() {
+    if (!last) return;
+    if (window.AndroidForge) {
+      try {
+        var b64s = await new Promise(function (res) { var fr = new FileReader(); fr.onload = function () { res(String(fr.result).split(',')[1]); }; fr.readAsDataURL(last.blob); });
+        AndroidForge.savePng(b64s, last.name);
+        say('Saved ' + last.name + ' to your Pictures.', 'ok');
+      } catch (e) { say('Could not save: ' + (e && e.message ? e.message : e), 'err'); }
+      return;
+    }
+    var dl = null;
+    try { if (window.claude && window.claude.use) dl = await window.claude.use('downloads'); } catch (e) { dl = null; }
+    if (dl) {
+      try { await dl.save({ filename: last.name, data: last.blob }); say('Saved ' + last.name + '.', 'ok'); return; }
+      catch (e) {
+        if (e && e.code === 'declined') { say('Save cancelled. Choose Save PNG to try again.'); return; }
+      }
+    }
+    try {
+      var a = document.createElement('a'); a.href = last.url; a.download = last.name; document.body.appendChild(a); a.click(); a.remove();
+      say('If no download started, press and hold or right-click the image and choose Save image.');
+    } catch (e) { say('Press and hold or right-click the image and choose Save image.'); }
+  }
+  async function copyPNG() {
+    if (!last) return;
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': last.blob })]);
+      say('Image copied to the clipboard.', 'ok');
+    } catch (e) { say('Copying is not available here. Use Save PNG or save the image above.', 'err'); }
+  }
+  $('#exportBtn').addEventListener('click', exportPNG);
+  /* ---------- Skyline 3D: render the form from many angles so the wallpaper can turn it as the phone tilts ---------- */
+  $('#wpBtn').addEventListener('click', async function () {
+    if (!window.AndroidForge) { say('This button works inside the Skyline 3D app.', 'err'); return; }
+    var cfg = JSON.parse(AndroidForge.config());
+    var cols = 5, rows = 3, yaw = 26, pitch = 13, W = cfg.w, H = cfg.h;
+    var wb = $('#wpBtn'); wb.disabled = true; var oldTxt = wb.textContent;
+    var spinWas = S.spin; S.spin = false;
+    var baseSpin = spinAngle, baseRot0 = S.rot[0];
+    try {
+      AndroidForge.begin(cols, rows);
+      for (var r = 0; r < rows; r++) for (var c = 0; c < cols; c++) {
+        var i = r * cols + c;
+        wb.textContent = 'Rendering ' + (i + 1) + ' / ' + (cols * rows) + '…';
+        say('Rendering view ' + (i + 1) + ' of ' + (cols * rows) + '…');
+        spinAngle = baseSpin + ((c / (cols - 1)) * 2 - 1) * yaw * D;
+        S.rot[0] = baseRot0 + ((r / (rows - 1)) * 2 - 1) * pitch;
+        applyPose();
+        await nextFrame();
+        var layer = renderLayer(W, H, 2);
+        var blob = await toBlob(layer);
+        var b64 = await new Promise(function (res) { var fr = new FileReader(); fr.onload = function () { res(String(fr.result).split(',')[1]); }; fr.readAsDataURL(blob); });
+        AndroidForge.frame(i, b64);
+      }
+      AndroidForge.done(cols, rows);
+    } catch (e) {
+      say('Could not render: ' + (e && e.message ? e.message : e), 'err');
+    } finally {
+      spinAngle = baseSpin; S.rot[0] = baseRot0; S.spin = spinWas; applyPose();
+      wb.disabled = false; wb.textContent = oldTxt;
+    }
+  });
+  $('#saveBtn').addEventListener('click', savePNG);
+  $('#copyBtn').addEventListener('click', copyPNG);
+
+  /* ---------- Resize, loop, init ---------- */
+  var lastAspect = 0;
+  function resize() {
+    var r = frame.getBoundingClientRect(), w = Math.max(160, Math.round(r.width)), h = Math.max(90, Math.round(r.height));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h; camera.updateProjectionMatrix();
+    if (Math.abs(camera.aspect - lastAspect) > 0.01) { lastAspect = camera.aspect; reframe(false); }
+    invalidate();
+  }
+  if (window.ResizeObserver) new ResizeObserver(resize).observe(frame); else window.addEventListener('resize', resize);
+
+  var lastT = performance.now();
+  function tick(now) {
+    requestAnimationFrame(tick);
+    var dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
+    if (document.hidden || exporting) return;
+    if (S.spin) { spinAngle += dt * S.spinSpeed * D; applyPose(); }
+    controls.update();
+    if (dirty) { dirty = false; renderer.render(scene, camera); }
+  }
+
+  applySize(); applyBg(); applyMaterial();
+  renderParams(); updateVisibility(); syncAll();
+  S.params = defaultParams(PRESETS[S.preset]);
+  renderParams(); syncAll();
+  compileCustom();
+  buildEnv(512);
+  rebuildModel(); applyPose(); resize(); reframe(true);
+  loadingEl.hidden = true;
+  requestAnimationFrame(tick);
+})();
+</script>
+
+</body></html>
