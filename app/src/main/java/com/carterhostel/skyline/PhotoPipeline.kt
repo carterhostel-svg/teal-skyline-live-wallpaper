@@ -148,7 +148,15 @@ object PhotoPipeline {
         val hi = sorted[(n * 0.98f).toInt().coerceAtMost(n - 1)]
         val span = max(1e-6f, hi - lo)
         var a = FloatArray(n) { ((dep.v[it] - lo) / span).coerceIn(0f, 1f) }
-        repeat(2) { a = blurFloat(a, dep.w, dep.h, max(1, dep.w / 90)) }   // soften so mesh edges don't tear
+        // Edge-aware clean-up (guided filter, the photo is the guide): wide pass flattens wobble inside surfaces,
+        // narrow pass snaps depth edges to the real object edges, so nothing is dragged along an edge.
+        val small = Bitmap.createScaledBitmap(photo, dep.w, dep.h, true)
+        val sp = IntArray(n)
+        small.getPixels(sp, 0, dep.w, 0, 0, dep.w, dep.h)
+        if (small !== photo) small.recycle()
+        val guide = FloatArray(n) { val c = sp[it]; (0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)) / 255f }
+        a = DepthRefine.guided(guide, a, dep.w, dep.h, max(3, dep.w / 45), 0.01f)
+        a = DepthRefine.guided(guide, a, dep.w, dep.h, max(2, dep.w / 120), 0.0008f)
         val px = IntArray(n) { val g = (a[it] * 255f).roundToInt().coerceIn(0, 255); Color.rgb(g, g, g) }
         val bmp = Bitmap.createBitmap(dep.w, dep.h, Bitmap.Config.ARGB_8888)
         bmp.setPixels(px, 0, dep.w, 0, 0, dep.w, dep.h)

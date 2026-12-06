@@ -10,10 +10,12 @@ import android.graphics.PorterDuffColorFilter
 import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.RectF
+import android.os.Build
 import android.graphics.Shader
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -23,29 +25,57 @@ import kotlin.math.sin
  * On top: a slow iridescent sheen that sweeps with tilt, floating light motes at different depths, and a soft vignette.
  */
 object DepthScene {
-    const val COLS = 48
+    const val COLS = 96
     private const val ZOOM = 1.12f
     private const val K = 0.6f
     private const val MOTES = 44
 
-    class DepthMap(val cols: Int, val rows: Int, val d: FloatArray, val focus: Float)
+    /** [tex] is the refined depth as an image (for the GPU path); [d] is the same depth sampled on the mesh grid (fallback path). */
+    class DepthMap(val cols: Int, val rows: Int, val d: FloatArray, val focus: Float, val tex: Bitmap)
 
-    /** Samples a grey depth image onto the mesh grid. The focus plane (zero movement) is the median depth. */
-    fun buildMap(depth: Bitmap, photoW: Int, photoH: Int): DepthMap {
-        val cols = COLS
-        val rows = (cols * photoH / photoW.toFloat()).roundToInt().coerceAtLeast(4)
+    /**
+     * Cleans the depth with an edge-aware guided filter (the photo is the guide) so it matches the real object edges,
+     * then samples it onto the mesh grid with bilinear filtering. The focus plane (zero movement) is the median depth.
+     */
+    fun buildMap(depth: Bitmap, photo: Bitmap): DepthMap {
         val dw = depth.width
         val dh = depth.height
-        val px = IntArray(dw * dh)
+        val n = dw * dh
+        val px = IntArray(n)
         depth.getPixels(px, 0, dw, 0, 0, dw, dh)
+        var dv = FloatArray(n) { Color.red(px[it]) / 255f }
+
+        val small = Bitmap.createScaledBitmap(photo, dw, dh, true)
+        val sp = IntArray(n)
+        small.getPixels(sp, 0, dw, 0, 0, dw, dh)
+        if (small !== photo) small.recycle()
+        val guide = FloatArray(n) {
+            val c = sp[it]
+            (0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)) / 255f
+        }
+        dv = DepthRefine.guided(guide, dv, dw, dh, max(2, dw / 120), 0.0008f)
+
+        val tex = Bitmap.createBitmap(dw, dh, Bitmap.Config.ARGB_8888)
+        tex.setPixels(IntArray(n) { val g = (dv[it] * 255f).roundToInt().coerceIn(0, 255); Color.rgb(g, g, g) }, 0, dw, 0, 0, dw, dh)
+
+        val cols = COLS
+        val rows = (cols * photo.height / photo.width.toFloat()).roundToInt().coerceAtLeast(4)
         val d = FloatArray((cols + 1) * (rows + 1))
         for (r in 0..rows) for (c in 0..cols) {
-            val x = (c.toFloat() / cols * (dw - 1)).roundToInt()
-            val y = (r.toFloat() / rows * (dh - 1)).roundToInt()
-            d[r * (cols + 1) + c] = Color.red(px[y * dw + x]) / 255f
+            val fx = c.toFloat() / cols * (dw - 1)
+            val fy = r.toFloat() / rows * (dh - 1)
+            val x0 = fx.toInt()
+            val y0 = fy.toInt()
+            val x1 = min(dw - 1, x0 + 1)
+            val y1 = min(dh - 1, y0 + 1)
+            val tx = fx - x0
+            val ty = fy - y0
+            val top = dv[y0 * dw + x0] * (1 - tx) + dv[y0 * dw + x1] * tx
+            val bot = dv[y1 * dw + x0] * (1 - tx) + dv[y1 * dw + x1] * tx
+            d[r * (cols + 1) + c] = top * (1 - ty) + bot * ty
         }
-        val sorted = d.copyOf().also { it.sort() }
-        return DepthMap(cols, rows, d, sorted[sorted.size / 2])
+        val sorted = dv.copyOf().also { it.sort() }
+        return DepthMap(cols, rows, d, sorted[sorted.size / 2], tex)
     }
 
     fun drawPlain(c: Canvas, w: Float, h: Float, photo: Bitmap, paint: Paint) {
@@ -58,6 +88,22 @@ object DepthScene {
 
     // ---- reusable drawing state ----
     private var verts = FloatArray(0)
+    private var gpu: Any? = null
+
+    /** Per-pixel GPU parallax (Android 13+). Returns false when unavailable, then the mesh warp is used instead. */
+    private fun gpuDraw(
+        c: Canvas, w: Float, h: Float, photo: Bitmap, m: DepthMap,
+        l: Float, tp: Float, s: Float, shx: Float, shy: Float, iw: Float, ih: Float
+    ): Boolean {
+        if (Build.VERSION.SDK_INT < 33 || ParallaxFlags.broken || !c.isHardwareAccelerated) return false
+        return try {
+            val r = (gpu as? ParallaxShader33) ?: ParallaxShader33().also { gpu = it }
+            r.draw(c, w, h, photo, m.tex, l, tp, s, shx * iw * K, shy * ih * K, m.focus)
+        } catch (t: Throwable) {
+            ParallaxFlags.broken = true
+            false
+        }
+    }
     private val screen = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN) }
     private val vignette = Paint()
     private var shadeW = 0f
@@ -106,16 +152,18 @@ object DepthScene {
         val ih = photo.height * s
         val l = (w - iw) / 2f
         val tp = (h - ih) / 2f
-        val need = (m.cols + 1) * (m.rows + 1) * 2
-        if (verts.size != need) verts = FloatArray(need)
-        var i = 0
-        for (r in 0..m.rows) for (cc in 0..m.cols) {
-            val dd = (m.d[r * (m.cols + 1) + cc] - m.focus).coerceIn(-0.8f, 0.8f)
-            verts[i++] = l + iw * cc / m.cols + shx * iw * K * dd
-            verts[i++] = tp + ih * r / m.rows + shy * ih * K * dd
-        }
         c.drawColor(Color.BLACK)
-        c.drawBitmapMesh(photo, m.cols, m.rows, verts, 0, null, 0, paint)
+        if (!gpuDraw(c, w, h, photo, m, l, tp, s, shx, shy, iw, ih)) {
+            val need = (m.cols + 1) * (m.rows + 1) * 2
+            if (verts.size != need) verts = FloatArray(need)
+            var i = 0
+            for (r in 0..m.rows) for (cc in 0..m.cols) {
+                val dd = (m.d[r * (m.cols + 1) + cc] - m.focus).coerceIn(-0.8f, 0.8f)
+                verts[i++] = l + iw * cc / m.cols + shx * iw * K * dd
+                verts[i++] = tp + ih * r / m.rows + shy * ih * K * dd
+            }
+            c.drawBitmapMesh(photo, m.cols, m.rows, verts, 0, null, 0, paint)
+        }
         shade(w, h)
 
         // iridescent sheen that sweeps across with tilt

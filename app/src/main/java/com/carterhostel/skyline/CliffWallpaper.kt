@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
+import android.os.Build
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -54,12 +55,16 @@ class CliffWallpaper : WallpaperService() {
         private val depthV = FloatArray((cols + 1) * (rows + 1))
         private val verts = FloatArray((cols + 1) * (rows + 1) * 2)
         private val skyDst = RectF()
+        private var depthBmp: Bitmap? = null
+        private var gpu: Any? = null
 
         private val sx = Spring()
         private val sy = Spring()
         private val ss = Spring()
 
         private var have = false
+        private val fLat = OneEuro(0.8f, 0.08f)
+        private val fPit = OneEuro(0.8f, 0.08f)
         private var lrf = 0f
         private var prf = 0f
         private var base = 0f
@@ -87,7 +92,7 @@ class CliffWallpaper : WallpaperService() {
                 val y = (r.toFloat() / rows * (dh - 1)).roundToInt()
                 depthV[r * (cols + 1) + c] = Color.red(px[y * dw + x]) / 255f
             }
-            depth.recycle()
+            depthBmp = depth
         }
 
         @Suppress("DEPRECATION")
@@ -124,10 +129,13 @@ class CliffWallpaper : WallpaperService() {
             val ang = Math.toDegrees(asin((lat / 9.81f).coerceIn(-1f, 1f)).toDouble()).toFloat()
             val pt = Math.toDegrees(atan2(e.values[2].toDouble(), e.values[1].toDouble())).toFloat()
             if (!have || rot != baseRot) {
-                lrf = ang; prf = pt; base = ang; pbase = pt; baseRot = rot; have = true
+                fLat.reset(); fPit.reset()
+                lrf = fLat.filter(ang, e.timestamp); prf = fPit.filter(pt, e.timestamp)
+                base = lrf; pbase = prf; baseRot = rot; have = true
             } else {
-                lrf += (ang - lrf) * 0.25f
-                prf += (pt - prf) * 0.25f
+                // 1€ filter: strong smoothing for sensor shake, almost no lag for deliberate tilts
+                lrf = fLat.filter(ang, e.timestamp)
+                prf = fPit.filter(pt, e.timestamp)
             }
         }
 
@@ -221,6 +229,16 @@ class CliffWallpaper : WallpaperService() {
             c.restore()
 
             // photo mesh: every grid point shifts by (depth - 0.5), so near ground/house move more than far trees
+            // Android 13+: per-pixel GPU parallax, no stretched triangles at the cliff edge
+            val db = depthBmp
+            if (db != null && Build.VERSION.SDK_INT >= 33 && !ParallaxFlags.broken && c.isHardwareAccelerated) {
+                try {
+                    val r = (gpu as? ParallaxShader33) ?: ParallaxShader33().also { gpu = it }
+                    if (r.draw(c, w, h, photo, db, l, t, ps, shx * iw, shy * ih, 0.5f)) return
+                } catch (e: Throwable) {
+                    ParallaxFlags.broken = true
+                }
+            }
             var i = 0
             for (r in 0..rows) {
                 val y0 = t + ih * r / rows

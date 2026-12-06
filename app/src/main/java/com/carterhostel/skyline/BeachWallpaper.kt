@@ -54,6 +54,8 @@ class BeachWallpaper : WallpaperService() {
         private val ss = Spring()
 
         private var have = false
+        private val fLat = OneEuro(0.8f, 0.08f)
+        private val fPit = OneEuro(0.8f, 0.08f)
         private var lrf = 0f
         private var prf = 0f
         private var base = 0f
@@ -104,10 +106,13 @@ class BeachWallpaper : WallpaperService() {
             val ang = Math.toDegrees(asin((lat / 9.81f).coerceIn(-1f, 1f)).toDouble()).toFloat()
             val pt = Math.toDegrees(atan2(e.values[2].toDouble(), e.values[1].toDouble())).toFloat()
             if (!have || rot != baseRot) {
-                lrf = ang; prf = pt; base = ang; pbase = pt; baseRot = rot; have = true
+                fLat.reset(); fPit.reset()
+                lrf = fLat.filter(ang, e.timestamp); prf = fPit.filter(pt, e.timestamp)
+                base = lrf; pbase = prf; baseRot = rot; have = true
             } else {
-                lrf += (ang - lrf) * 0.25f
-                prf += (pt - prf) * 0.25f
+                // 1€ filter: strong smoothing for sensor shake, almost no lag for deliberate tilts
+                lrf = fLat.filter(ang, e.timestamp)
+                prf = fPit.filter(pt, e.timestamp)
             }
         }
 

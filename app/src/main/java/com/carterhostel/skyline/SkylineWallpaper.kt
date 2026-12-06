@@ -38,6 +38,7 @@ class SkylineWallpaper : WallpaperService() {
         private var accAng = 0f
         private var accBase = 0f
         private var haveAcc = false
+        private val fAcc = OneEuro(0.8f, 0.08f)
         private var driftT = 0f
         private val bg: Bitmap = BitmapFactory.decodeResource(resources, R.drawable.bg)
         private val sil: Bitmap = BitmapFactory.decodeResource(resources, R.drawable.sil)
@@ -68,7 +69,8 @@ class SkylineWallpaper : WallpaperService() {
                 // sideways lean as seen on screen: positive = phone tilted to the right
                 val lat = when (rotation()) { 1 -> e.values[1]; 2 -> e.values[0]; 3 -> -e.values[1]; else -> -e.values[0] }
                 val ang = Math.toDegrees(asin((lat / g).coerceIn(-1f, 1f)).toDouble()).toFloat()
-                accAng = if (!haveAcc) ang else accAng + (ang - accAng) * 0.25f
+                if (!haveAcc) fAcc.reset()
+                accAng = fAcc.filter(ang, e.timestamp)
                 if (!haveAcc) { accBase = accAng; haveAcc = true }
                 return
             }
