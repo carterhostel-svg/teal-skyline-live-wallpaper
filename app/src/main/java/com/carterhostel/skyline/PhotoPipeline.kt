@@ -15,6 +15,8 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -34,6 +36,13 @@ object PhotoPipeline {
     fun bgFile(ctx: Context) = File(ctx.filesDir, "myphoto_bg.jpg")
     fun fgFile(ctx: Context) = File(ctx.filesDir, "myphoto_fg.png")
     fun depthFile(ctx: Context) = File(ctx.filesDir, "myphoto_depth.png")
+    fun backFile(ctx: Context) = File(ctx.filesDir, "myphoto_back.jpg")      // background rebuilt behind hard edges
+    fun farFile(ctx: Context) = File(ctx.filesDir, "myphoto_far.png")        // depth of that background layer
+    fun metaFile(ctx: Context) = File(ctx.filesDir, "myphoto_meta.txt")
+    private fun clearExtras(ctx: Context) { backFile(ctx).delete(); farFile(ctx).delete(); metaFile(ctx).delete() }
+    fun readStrength(ctx: Context): Float = try {
+        metaFile(ctx).readText().substringAfter("strength=").trim().toFloat().coerceIn(0.3f, 1f)
+    } catch (e: Exception) { 1f }
     fun exists(ctx: Context) = bgFile(ctx).exists() && (fgFile(ctx).exists() || depthFile(ctx).exists())
 
     /** Returns a short note for the user ("Offline fill used." etc.). */
@@ -132,6 +141,7 @@ object PhotoPipeline {
         val bg = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         bg.setPixels(bgPx, 0, w, 0, 0, w, h)
         depthFile(ctx).delete()
+        clearExtras(ctx)
         bgFile(ctx).outputStream().use { bg.compress(Bitmap.CompressFormat.JPEG, 95, it) }
         fgFile(ctx).outputStream().use { fg.compress(Bitmap.CompressFormat.PNG, 100, it) }
         photo.recycle(); bg.recycle(); fg.recycle()
@@ -160,10 +170,105 @@ object PhotoPipeline {
         val px = IntArray(n) { val g = (a[it] * 255f).roundToInt().coerceIn(0, 255); Color.rgb(g, g, g) }
         val bmp = Bitmap.createBitmap(dep.w, dep.h, Bitmap.Config.ARGB_8888)
         bmp.setPixels(px, 0, dep.w, 0, 0, dep.w, dep.h)
+
+        // ---- photo check: how much hidden background would open up at full tilt? ----
+        progress("Checking the photo's edges…")
+        val dw = dep.w
+        val dh = dep.h
+        val win = max(3, dw / 60)
+        var jumpSum = 0f
+        for (y in 0 until dh) {
+            var rowSum = 0f
+            for (x in 0 until dw - win) {
+                val dj = abs(a[y * dw + x + win] - a[y * dw + x])
+                if (dj > 0.08f) rowSum += dj
+            }
+            jumpSum += rowSum / win
+        }
+        val hidden = (jumpSum / dh) * 0.09f          // share of the photo width that opens up at full swing
+        var layered = hidden > 0.025f
+        var strength = 1f
+        var note = "3D depth ready."
+        var back: Bitmap? = null
+        var far: Bitmap? = null
+        val pw = photo.width
+        val ph = photo.height
+        if (layered) {
+            progress("Rebuilding the background behind sharp edges…")
+            val r = ceil(hidden * 1.3f * dw).toInt().coerceIn(4, max(4, dw / 8))
+            var farD = erodeMin(a, dw, dh, r)
+            farD = DepthRefine.box(farD, dw, dh, 2)
+            // near-side band along depth jumps, at photo resolution
+            val bandF = FloatArray(pw * ph)
+            var cnt = 0
+            for (y in 0 until ph) for (x in 0 until pw) {
+                val di = min(dh - 1, y * dh / ph) * dw + min(dw - 1, x * dw / pw)
+                if (a[di] - farD[di] > 0.06f) { bandF[y * pw + x] = 1f; cnt++ }
+            }
+            if (cnt < pw * ph * 0.003f) {
+                layered = false
+            } else {
+                val grown = DepthRefine.box(bandF, pw, ph, 3)
+                val band = BooleanArray(pw * ph) { grown[it] > 0.01f }
+                val src = IntArray(pw * ph)
+                photo.getPixels(src, 0, pw, 0, 0, pw, ph)
+                val fill = IntArray(pw * ph)
+                var how = "offline fill"
+                try {
+                    val gp = MiGan.inpaint(ctx, photo, band, progress)
+                    for (i in fill.indices) fill[i] = if (band[i]) gp[i] else src[i]
+                    how = "free AI fill"
+                } catch (e: Throwable) {
+                    val near = nearest(BooleanArray(pw * ph) { !band[it] }, pw, ph).src
+                    for (i in fill.indices) {
+                        fill[i] = src[i]
+                        if (!band[i]) continue
+                        val q = near[i]
+                        if (q < 0) continue
+                        val x = i % pw
+                        val y = i / pw
+                        val rx = 2 * (q % pw) - x
+                        val ry = 2 * (q / pw) - y
+                        fill[i] = if (rx in 0 until pw && ry in 0 until ph && !band[ry * pw + rx]) src[ry * pw + rx] else src[q]
+                    }
+                }
+                back = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888).also { it.setPixels(fill, 0, pw, 0, 0, pw, ph) }
+                val fpx = IntArray(n) { val g = (farD[it] * 255f).roundToInt().coerceIn(0, 255); Color.rgb(g, g, g) }
+                far = Bitmap.createBitmap(dw, dh, Bitmap.Config.ARGB_8888).also { it.setPixels(fpx, 0, dw, 0, 0, dw, dh) }
+                strength = (0.10f / hidden).coerceIn(0.5f, 1f)
+                note += " Sharp edges found, so the hidden background behind them was rebuilt ($how)."
+            }
+        }
+        if (!layered) strength = 1f
+        if (strength < 0.95f) note += " Tilt was softened a little for this photo."
+
         bgFile(ctx).outputStream().use { photo.compress(Bitmap.CompressFormat.JPEG, 95, it) }
         depthFile(ctx).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        clearExtras(ctx)
+        if (back != null && far != null) {
+            backFile(ctx).outputStream().use { back.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+            farFile(ctx).outputStream().use { far.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        metaFile(ctx).writeText("strength=$strength")
         fgFile(ctx).delete()
-        return "3D depth ready."
+        return note
+    }
+
+    /** Minimum over a (2r+1) square: gives every point the depth of the farthest thing nearby. */
+    private fun erodeMin(src: FloatArray, w: Int, h: Int, r: Int): FloatArray {
+        val tmp = FloatArray(w * h)
+        val out = FloatArray(w * h)
+        for (y in 0 until h) for (x in 0 until w) {
+            var m = 1f
+            for (k in -r..r) { val v = src[y * w + (x + k).coerceIn(0, w - 1)]; if (v < m) m = v }
+            tmp[y * w + x] = m
+        }
+        for (y in 0 until h) for (x in 0 until w) {
+            var m = 1f
+            for (k in -r..r) { val v = tmp[(y + k).coerceIn(0, h - 1) * w + x]; if (v < m) m = v }
+            out[y * w + x] = m
+        }
+        return out
     }
 
     private fun blurFloat(src: FloatArray, w: Int, h: Int, r: Int): FloatArray {

@@ -31,13 +31,16 @@ object DepthScene {
     private const val MOTES = 44
 
     /** [tex] is the refined depth as an image (for the GPU path); [d] is the same depth sampled on the mesh grid (fallback path). */
-    class DepthMap(val cols: Int, val rows: Int, val d: FloatArray, val focus: Float, val tex: Bitmap)
+    class DepthMap(
+        val cols: Int, val rows: Int, val d: FloatArray, val focus: Float, val tex: Bitmap,
+        val back: Bitmap? = null, val far: Bitmap? = null, val strength: Float = 1f
+    )
 
     /**
      * Cleans the depth with an edge-aware guided filter (the photo is the guide) so it matches the real object edges,
      * then samples it onto the mesh grid with bilinear filtering. The focus plane (zero movement) is the median depth.
      */
-    fun buildMap(depth: Bitmap, photo: Bitmap): DepthMap {
+    fun buildMap(depth: Bitmap, photo: Bitmap, back: Bitmap? = null, far: Bitmap? = null, strength: Float = 1f): DepthMap {
         val dw = depth.width
         val dh = depth.height
         val n = dw * dh
@@ -75,7 +78,7 @@ object DepthScene {
             d[r * (cols + 1) + c] = top * (1 - ty) + bot * ty
         }
         val sorted = dv.copyOf().also { it.sort() }
-        return DepthMap(cols, rows, d, sorted[sorted.size / 2], tex)
+        return DepthMap(cols, rows, d, sorted[sorted.size / 2], tex, back, far, strength)
     }
 
     fun drawPlain(c: Canvas, w: Float, h: Float, photo: Bitmap, paint: Paint) {
@@ -97,8 +100,15 @@ object DepthScene {
     ): Boolean {
         if (Build.VERSION.SDK_INT < 33 || ParallaxFlags.broken || !c.isHardwareAccelerated) return false
         return try {
-            val r = (gpu as? ParallaxShader33) ?: ParallaxShader33().also { gpu = it }
-            r.draw(c, w, h, photo, m.tex, l, tp, s, shx * iw * K, shy * ih * K, m.focus)
+            val bk = m.back
+            val fr = m.far
+            if (bk != null && fr != null) {
+                val r = (gpu as? ParallaxLayered33) ?: ParallaxLayered33().also { gpu = it }
+                r.draw(c, w, h, photo, m.tex, bk, fr, l, tp, s, shx * iw * K, shy * ih * K, m.focus)
+            } else {
+                val r = (gpu as? ParallaxShader33) ?: ParallaxShader33().also { gpu = it }
+                r.draw(c, w, h, photo, m.tex, l, tp, s, shx * iw * K, shy * ih * K, m.focus)
+            }
         } catch (t: Throwable) {
             ParallaxFlags.broken = true
             false
@@ -146,7 +156,9 @@ object DepthScene {
         )
     }
 
-    fun draw(c: Canvas, w: Float, h: Float, photo: Bitmap, m: DepthMap, shx: Float, shy: Float, t: Float, dpi: Float, paint: Paint) {
+    fun draw(c: Canvas, w: Float, h: Float, photo: Bitmap, m: DepthMap, shx0: Float, shy0: Float, t: Float, dpi: Float, paint: Paint) {
+        val shx = shx0 * m.strength   // hard photos get a gentler swing automatically
+        val shy = shy0 * m.strength
         val s = max(w / photo.width, h / photo.height) * ZOOM
         val iw = photo.width * s
         val ih = photo.height * s
