@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.WallpaperManager
 import android.content.ComponentName
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Outline
@@ -15,66 +16,85 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 
+/**
+ * The app shell: a Lumen glass backdrop behind four pages (Home, Studio, Library, Settings) with a glass tab bar,
+ * and a detail screen for each wallpaper. Same flow as typical wallpaper apps: Discover -> Preview -> Personalize -> Set.
+ */
 class SetActivity : Activity() {
+    private class Wp(val id: String, val title: String, val caption: String, val tag: String, val thumb: Int, val service: Class<*>)
+
+    private val catalog = listOf(
+        Wp("coupe", "Teal Skyline coupe", "Night skyline with the car in front", "Layered 3D", R.drawable.car_thumb, SkylineWallpaper::class.java),
+        Wp("cliff", "Cliff house", "Real depth: near rock moves more than sky", "Depth 3D", R.drawable.cliff_thumb, CliffWallpaper::class.java),
+        Wp("beach", "Beach friends", "Sea and sky shift behind the people", "Layered 3D", R.drawable.beach_thumb, BeachWallpaper::class.java)
+    )
+    private val myPhotoWp = Wp("myphoto", "My photo", "Made from your own picture", "Your photo", 0, MyPhotoWallpaper::class.java)
+
     private val dp get() = resources.displayMetrics.density
+    private lateinit var lumen: LumenView
+    private lateinit var host: FrameLayout
+    private lateinit var detailHost: FrameLayout
+    private lateinit var nav: GlassPanel
+    private lateinit var homePhoto: Bitmap
+    private val tabViews = arrayOfNulls<LinearLayout>(4)
+    private val pages = arrayOfNulls<View>(4)
+    private var tab = 0
+    private var detailOpen = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Updater.promotePending(this)
         window.statusBarColor = Ink.bg
         window.navigationBarColor = Color.rgb(6, 12, 16)
-        val d = dp
-        val photo = BitmapFactory.decodeResource(
-            resources, R.drawable.cliff_photo,
-            BitmapFactory.Options().apply { inSampleSize = 2 }
-        )
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            clipChildren = false
-            setPadding((20 * d).toInt(), (28 * d).toInt(), (20 * d).toInt(), (28 * d).toInt())
-        }
-        content.addView(label("SKYLINE 3D", 12f, Ink.accent, "sans-serif-medium").apply { letterSpacing = 0.28f })
-        content.addView(label("Live wallpapers", 32f, Ink.text, "sans-serif-light"))
-        content.addView(label("Tilt your phone or swipe between home screens to move the scene.", 14f, Ink.textDim, "sans-serif").apply {
-            setPadding(0, (6 * d).toInt(), 0, (20 * d).toInt())
+        homePhoto = BitmapFactory.decodeResource(resources, R.drawable.cliff_photo, BitmapFactory.Options().apply { inSampleSize = 2 })
+        lumen = LumenView(this).also { it.setBackdropPhoto(homePhoto) }
+        host = FrameLayout(this)
+        detailHost = FrameLayout(this).apply { visibility = View.GONE }
+        nav = buildNav()
+        val root = FrameLayout(this)
+        root.setBackgroundColor(Ink.bg)
+        root.addView(lumen, FrameLayout.LayoutParams(-1, -1))
+        root.addView(host, FrameLayout.LayoutParams(-1, -1))
+        root.addView(nav, FrameLayout.LayoutParams(-1, (66 * dp).toInt()).apply {
+            gravity = Gravity.BOTTOM
+            leftMargin = (18 * dp).toInt(); rightMargin = (18 * dp).toInt(); bottomMargin = (14 * dp).toInt()
         })
-        content.addView(updateBannerView())
-        content.addView(card("Teal Skyline coupe", "Night skyline with the car in front", R.drawable.car_thumb, SkylineWallpaper::class.java))
-        content.addView(card("Cliff house", "Real depth: near rock moves more than sky", R.drawable.cliff_thumb, CliffWallpaper::class.java))
-        content.addView(card("Beach friends", "Sea and sky shift behind the people", R.drawable.beach_thumb, BeachWallpaper::class.java))
-        myPhotoSection(content)
-        content.addView(label("Skyline 3D build ${Updater.versionName(this)}", 12f, Ink.textDim, "sans-serif").apply {
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(0, (4 * d).toInt(), 0, (8 * d).toInt())
-        })
-        content.addView(glassButton("Check for updates", false) { checkUpdate(true) }, lp(0))
-        val scroll = ScrollView(this).apply {
-            clipChildren = false
-            clipToPadding = false
-            isVerticalScrollBarEnabled = false
-            overScrollMode = View.OVER_SCROLL_NEVER
-            addView(content, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        }
-        setContentView(FrameLayout(this).apply {
-            setBackgroundColor(Ink.bg)
-            addView(BackdropView(this@SetActivity, photo), FrameLayout.LayoutParams(-1, -1))
-            addView(scroll, FrameLayout.LayoutParams(-1, -1))
-        })
+        root.addView(detailHost, FrameLayout.LayoutParams(-1, -1))
+        setContentView(root)
+        select(0)
         checkUpdate(false)
     }
+
+    override fun onResume() { super.onResume(); lumen.onResume() }
+    override fun onPause() { lumen.onPause(); super.onPause() }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        when {
+            detailOpen -> closeDetail()
+            tab != 0 -> select(0)
+            else -> super.onBackPressed()
+        }
+    }
+
+    // ---------- small view helpers ----------
 
     private fun label(text: String, sp: Float, color: Int, family: String) = TextView(this).apply {
         this.text = text
         textSize = sp
         setTextColor(color)
         typeface = Typeface.create(family, Typeface.NORMAL)
+        setShadowLayer(5f * dp, 0f, 1f * dp, Color.argb(150, 0, 0, 0))   // keeps text readable on clear glass, like the web demo
     }
+
+    private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; clipChildren = false }
 
     private fun lp(topDp: Int, w: Int = ViewGroup.LayoutParams.MATCH_PARENT, h: Int = ViewGroup.LayoutParams.WRAP_CONTENT) =
         LinearLayout.LayoutParams(w, h).apply { topMargin = (topDp * dp).toInt() }
@@ -92,29 +112,379 @@ class SetActivity : Activity() {
         view.clipToOutline = true
     }
 
-    private fun roundedImage(res: Int, wDp: Float, hDp: Float) = ImageView(this).apply {
-        setImageResource(res)
-        scaleType = ImageView.ScaleType.CENTER_CROP
-        layoutParams = LinearLayout.LayoutParams((wDp * dp).toInt(), (hDp * dp).toInt())
-        rounded(this, 18f)
+    private fun toast(m: String) = Toast.makeText(this, m, Toast.LENGTH_LONG).show()
+
+    private fun screenSize(): Pair<Int, Int> {
+        @Suppress("DEPRECATION")
+        val dm = android.util.DisplayMetrics().also { windowManager.defaultDisplay.getRealMetrics(it) }
+        return Pair(minOf(dm.widthPixels, dm.heightPixels), maxOf(dm.widthPixels, dm.heightPixels))
     }
 
-    private fun card(title: String, caption: String, thumb: Int, service: Class<*>): View {
-        val panel = GlassPanel(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        panel.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = (16 * dp).toInt() }
-        panel.addView(roundedImage(thumb, 104f, 188f))
-        val col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+    private fun thumbBitmap(wp: Wp): Bitmap {
+        if (wp.thumb != 0) return BitmapFactory.decodeResource(resources, wp.thumb)
+        val (w, h) = screenSize()
+        return StillRenderer.myPhoto(this, 540, (540f * h / w).toInt())
+    }
+
+    private fun thumbView(wp: Wp, wDp: Float, hDp: Float, radius: Float = 20f) = ImageView(this).apply {
+        setImageBitmap(thumbBitmap(wp))
+        scaleType = ImageView.ScaleType.CENTER_CROP
+        layoutParams = LinearLayout.LayoutParams((wDp * dp).toInt(), (hDp * dp).toInt())
+        rounded(this, radius)
+    }
+
+    private fun titleBlock(kicker: String, title: String, sub: String): View = column().apply {
+        addView(label(kicker, 12f, Ink.accent, "sans-serif-medium").apply { letterSpacing = 0.28f })
+        addView(label(title, 36f, Ink.text, "sans-serif-black").apply { letterSpacing = -0.03f; setLineSpacing(0f, 0.95f) }, lp(4))
+        addView(label(sub, 14.5f, Ink.textDim, "sans-serif"), lp(8))
+    }
+
+    private fun sectionLabel(text: String) = label(text.uppercase(), 12f, Ink.sand, "sans-serif-medium").apply {
+        letterSpacing = 0.2f
+        setPadding((2 * dp).toInt(), (26 * dp).toInt(), 0, (12 * dp).toInt())
+    }
+
+    private fun scrollPage(content: LinearLayout): View {
+        content.setPadding((20 * dp).toInt(), (26 * dp).toInt(), (20 * dp).toInt(), (120 * dp).toInt())
+        return ScrollView(this).apply {
+            addView(content, ViewGroup.LayoutParams(-1, -2))
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
             clipChildren = false
-            setPadding((14 * dp).toInt(), 0, 0, 0)
+            clipToPadding = false
+            visibility = View.GONE
         }
-        col.layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-        col.addView(label(title, 18f, Ink.text, "sans-serif-medium"))
-        col.addView(label(caption, 12.5f, Ink.textDim, "sans-serif"))
-        col.addView(glassButton("Live 3D", true) { applyWallpaper(service) }, lp(14))
-        col.addView(glassButton("Static · glass cards", false) { applyStatic(service) }, lp(8))
-        panel.addView(col)
-        return panel
+    }
+
+    // ---------- navigation ----------
+
+    private fun buildNav(): GlassPanel = GlassPanel(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding((6 * dp).toInt(), 0, (6 * dp).toInt(), 0)
+        val items = listOf("Home" to R.drawable.ic_home, "Studio" to R.drawable.ic_studio, "Library" to R.drawable.ic_heart, "Settings" to R.drawable.ic_settings)
+        for ((i, it) in items.withIndex()) {
+            val item = LinearLayout(this@SetActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(0, -1, 1f)
+                isClickable = true
+                addView(ImageView(this@SetActivity).apply {
+                    setImageResource(it.second)
+                    layoutParams = LinearLayout.LayoutParams((24 * dp).toInt(), (24 * dp).toInt())
+                })
+                addView(label(it.first, 11f, Ink.textDim, "sans-serif-medium"), lp(2))
+                setOnClickListener { select(i) }
+            }
+            tabViews[i] = item
+            addView(item)
+        }
+    }
+
+    private fun select(i: Int) {
+        tab = i
+        for (k in 0..3) {
+            val p = pages[k] ?: if (k == i) buildPage(k).also { pg -> pages[k] = pg; host.addView(pg, FrameLayout.LayoutParams(-1, -1)) } else null
+            if (p != null) {
+                if (k == i) {
+                    if (p.visibility != View.VISIBLE) { p.alpha = 0f; p.visibility = View.VISIBLE; p.animate().alpha(1f).setDuration(200).start() }
+                } else p.visibility = View.GONE
+            }
+            val t = tabViews[k] ?: continue
+            val on = k == i
+            (t.getChildAt(0) as ImageView).setColorFilter(if (on) Ink.accent else Ink.textDim)
+            (t.getChildAt(1) as TextView).setTextColor(if (on) Ink.accent else Ink.textDim)
+        }
+    }
+
+    /** Throws away the built pages so they pick up new data (a new photo wallpaper, a favourite, an update). */
+    private fun rebuildPages() {
+        for (k in 0..3) { pages[k]?.let { host.removeView(it) }; pages[k] = null }
+        select(tab)
+    }
+
+    private fun buildPage(i: Int): View = when (i) {
+        0 -> homePage()
+        1 -> studioPage()
+        2 -> libraryPage()
+        else -> settingsPage()
+    }
+
+    // ---------- Home ----------
+
+    private fun allWallpapers() = if (PhotoPipeline.exists(this)) catalog + myPhotoWp else catalog
+
+    private fun wpCard(wp: Wp, wDp: Int): View = GlassPanel(this).apply {
+        layoutParams = LinearLayout.LayoutParams((wDp * dp).toInt(), -2).apply { rightMargin = (14 * dp).toInt() }
+        isClickable = true
+        setPadding((12 * dp).toInt(), (12 * dp).toInt(), (12 * dp).toInt(), (16 * dp).toInt())
+        addView(thumbView(wp, (wDp - 24).toFloat(), (wDp - 24) * 1.7f, 22f))
+        addView(label(wp.tag.uppercase(), 10.5f, Ink.accent, "sans-serif-medium").apply { letterSpacing = 0.16f }, lp(12))
+        addView(label(wp.title, 17f, Ink.text, "sans-serif-medium"), lp(2))
+        addView(label(wp.caption, 12.5f, Ink.textDim, "sans-serif"), lp(2))
+        setOnClickListener { openDetail(wp) }
+    }
+
+    private fun homePage(): View {
+        val c = column()
+        c.addView(titleBlock("SKYLINE 3D", "Wallpapers that move.", "Tilt your phone and the whole scene follows. Pick one, preview it, make it yours."))
+        updateInfo?.let { info ->
+            c.addView(GlassPanel(this).apply {
+                addView(label("Update available", 17f, Ink.text, "sans-serif-medium"))
+                val t = label("A newer build is ready (${info.mb} MB). It installs over this app, so nothing is lost.", 13f, Ink.textDim, "sans-serif")
+                updateLabels.add(t)
+                addView(t, lp(4))
+                addView(glassButton("Update now", true) { installUpdate() }, lp(12))
+            }, lp(22))
+        }
+        c.addView(sectionLabel("Featured"))
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false }
+        for (wp in allWallpapers()) row.addView(wpCard(wp, 214))
+        c.addView(HorizontalScrollView(this).apply {
+            addView(row)
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            clipChildren = false
+            clipToPadding = false
+        })
+        c.addView(sectionLabel("Make your own"))
+        c.addView(GlassPanel(this).apply {
+            addView(label("3D from your photo", 19f, Ink.text, "sans-serif-medium"))
+            addView(label("Any picture becomes a moving 3D scene. It runs free, on your phone.", 13f, Ink.textDim, "sans-serif"), lp(4))
+            addView(glassButton("Open Studio", true) { select(1) }, lp(14))
+        })
+        return scrollPage(c)
+    }
+
+    // ---------- Library ----------
+
+    private fun favs(): MutableSet<String> = getSharedPreferences("lib", MODE_PRIVATE).getStringSet("fav", emptySet())!!.toMutableSet()
+
+    private fun toggleFav(id: String): Boolean {
+        val f = favs()
+        val on = if (f.contains(id)) { f.remove(id); false } else { f.add(id); true }
+        getSharedPreferences("lib", MODE_PRIVATE).edit().putStringSet("fav", f).apply()
+        return on
+    }
+
+    private fun rowCard(wp: Wp): View = GlassPanel(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        isClickable = true
+        setPadding((12 * dp).toInt(), (12 * dp).toInt(), (12 * dp).toInt(), (12 * dp).toInt())
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = (12 * dp).toInt() }
+        addView(thumbView(wp, 64f, 112f, 16f))
+        addView(column().apply {
+            setPadding((14 * dp).toInt(), 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            addView(label(wp.tag.uppercase(), 10.5f, Ink.accent, "sans-serif-medium").apply { letterSpacing = 0.16f })
+            addView(label(wp.title, 17f, Ink.text, "sans-serif-medium"), lp(2))
+            addView(label(wp.caption, 12.5f, Ink.textDim, "sans-serif"), lp(2))
+        })
+        setOnClickListener { openDetail(wp) }
+    }
+
+    private fun libraryPage(): View {
+        val c = column()
+        c.addView(titleBlock("LIBRARY", "Yours.", "Wallpapers you saved and the ones you made."))
+        val saved = allWallpapers().filter { favs().contains(it.id) }
+        c.addView(sectionLabel("Saved"))
+        if (saved.isEmpty()) {
+            c.addView(GlassPanel(this).apply {
+                addView(label("Nothing saved yet", 17f, Ink.text, "sans-serif-medium"))
+                addView(label("Open any wallpaper and tap Save to keep it here.", 13f, Ink.textDim, "sans-serif"), lp(4))
+            })
+        } else for (wp in saved) c.addView(rowCard(wp))
+        c.addView(sectionLabel("Made by you"))
+        if (PhotoPipeline.exists(this)) c.addView(rowCard(myPhotoWp))
+        else c.addView(GlassPanel(this).apply {
+            addView(label("No creations yet", 17f, Ink.text, "sans-serif-medium"))
+            addView(label("Make a 3D wallpaper from your own photo in Studio.", 13f, Ink.textDim, "sans-serif"), lp(4))
+            addView(glassButton("Open Studio", false) { select(1) }, lp(12))
+        })
+        return scrollPage(c)
+    }
+
+    // ---------- Detail ----------
+
+    private fun openDetail(wp: Wp) {
+        detailOpen = true
+        val c = column().apply { setPadding((20 * dp).toInt(), (18 * dp).toInt(), (20 * dp).toInt(), (28 * dp).toInt()) }
+        val saved = favs().contains(wp.id)
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false; gravity = Gravity.CENTER_VERTICAL }
+        top.addView(glassButton("‹  Back", false) { closeDetail() }, LinearLayout.LayoutParams(-2, -2))
+        top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        val saveBtn = GlassButton(this, false)
+        saveBtn.text = if (saved) "♥  Saved" else "♡  Save"
+        saveBtn.setOnClickListener { val on = toggleFav(wp.id); saveBtn.text = if (on) "♥  Saved" else "♡  Save" }
+        top.addView(saveBtn, LinearLayout.LayoutParams(-2, -2))
+        c.addView(top)
+        val (sw, sh) = screenSize()
+        val pw = 230f
+        val preview = thumbView(wp, pw, pw * sh / sw, 28f)
+        (preview.layoutParams as LinearLayout.LayoutParams).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = (20 * dp).toInt() }
+        c.addView(preview)
+        c.addView(label(wp.tag.uppercase(), 11f, Ink.accent, "sans-serif-medium").apply { letterSpacing = 0.2f; gravity = Gravity.CENTER }, lp(20))
+        c.addView(label(wp.title, 28f, Ink.text, "sans-serif-black").apply { letterSpacing = -0.02f; gravity = Gravity.CENTER }, lp(4))
+        c.addView(label(wp.caption, 14f, Ink.textDim, "sans-serif").apply { gravity = Gravity.CENTER }, lp(6))
+        c.addView(glassButton("Set live 3D", true) { applyWallpaper(wp.service) }, lp(24))
+        c.addView(glassButton("Set static · glass cards", false) { applyStatic(wp.service) }, lp(10))
+        c.addView(label("Live 3D follows your tilt. Static keeps your launcher's frosted cards.", 12f, Ink.textDim, "sans-serif").apply { gravity = Gravity.CENTER }, lp(12))
+        detailHost.removeAllViews()
+        detailHost.addView(ScrollView(this).apply {
+            addView(c, ViewGroup.LayoutParams(-1, -2))
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            clipChildren = false
+        }, FrameLayout.LayoutParams(-1, -1))
+        host.visibility = View.INVISIBLE
+        nav.visibility = View.GONE
+        detailHost.alpha = 0f
+        detailHost.visibility = View.VISIBLE
+        detailHost.animate().alpha(1f).setDuration(220).start()
+        lumen.setBackdropPhoto(thumbBitmap(wp))
+    }
+
+    private fun closeDetail() {
+        detailOpen = false
+        detailHost.visibility = View.GONE
+        detailHost.removeAllViews()
+        host.visibility = View.VISIBLE
+        nav.visibility = View.VISIBLE
+        lumen.setBackdropPhoto(homePhoto)
+        if (tab == 2) rebuildPages()
+    }
+
+    // ---------- Studio: pick any photo, turn it into a 3D wallpaper ----------
+
+    private val pickCode = 4711
+    private var fillMode = PhotoPipeline.FillMode.DEPTH
+    private var photoStatus: TextView? = null
+
+    private fun studioPage(): View {
+        val c = column()
+        c.addView(titleBlock("STUDIO", "Make it 3D.", "Turn any picture into a wallpaper with real depth. Everything runs free on your phone."))
+        c.addView(sectionLabel("From your photo"))
+        c.addView(GlassPanel(this).apply {
+            addView(label("3D depth", 20f, Ink.text, "sans-serif-medium"))
+            val st = label(
+                "Works with any photo: rooms, landscapes, objects, people. Nothing is cut out, so there are no tears.",
+                13f, Ink.textDim, "sans-serif"
+            )
+            photoStatus = st
+            addView(st, lp(6))
+            addView(glassButton("Choose photo · 3D depth", true) { fillMode = PhotoPipeline.FillMode.DEPTH; pickPhoto() }, lp(16))
+            addView(label("Only for portraits with a clear person standing out:", 11.5f, Ink.textDim, "sans-serif"), lp(16))
+            addView(glassButton("People cut-out · offline fill", false) { fillMode = PhotoPipeline.FillMode.OFFLINE; pickPhoto() }, lp(6))
+            addView(glassButton("People cut-out · free AI fill (80 MB once)", false) { fillMode = PhotoPipeline.FillMode.MIGAN; pickPhoto() }, lp(8))
+            if (PhotoPipeline.exists(this@SetActivity)) {
+                addView(glassButton("Open my photo wallpaper", false) { openDetail(myPhotoWp) }, lp(14))
+            }
+        })
+        return scrollPage(c)
+    }
+
+    private fun pickPhoto() {
+        startActivityForResult(
+            Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*"; addCategory(Intent.CATEGORY_OPENABLE) },
+            pickCode
+        )
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val uri: Uri? = data?.data
+        if (requestCode == pickCode && resultCode == RESULT_OK && uri != null) makePhotoWallpaper(uri)
+    }
+
+    private fun makePhotoWallpaper(uri: Uri) {
+        val (w, h) = screenSize()
+        photoStatus?.text = "Working…"
+        Thread {
+            var ok = false
+            val msg = try {
+                val note = PhotoPipeline.make(this, uri, w, h, fillMode, null) { step ->
+                    runOnUiThread { photoStatus?.text = step }
+                }
+                ok = true
+                "Done. $note Find it in Library or open it below."
+            } catch (e: PhotoPipeline.Failure) {
+                e.message ?: "Couldn't make the wallpaper."
+            } catch (e: Throwable) {
+                "Something went wrong: ${e.message ?: e.javaClass.simpleName}"
+            }
+            runOnUiThread {
+                if (ok) { rebuildPages(); photoStatus?.text = msg } else photoStatus?.text = msg
+            }
+        }.start()
+    }
+
+    // ---------- Settings ----------
+
+    private val updateLabels = ArrayList<TextView>()
+    private var updateInfo: Updater.Info? = null
+
+    private fun settingsPage(): View {
+        val c = column()
+        c.addView(titleBlock("SETTINGS", "Tune it.", "Updates and about."))
+        c.addView(sectionLabel("Updates"))
+        c.addView(GlassPanel(this).apply {
+            addView(label("Skyline 3D build ${Updater.versionName(this@SetActivity)}", 17f, Ink.text, "sans-serif-medium"))
+            val t = label(
+                if (updateInfo != null) "A newer build is ready (${updateInfo!!.mb} MB). It installs over this app, so nothing is lost." else "New builds install over this app, so nothing is lost.",
+                13f, Ink.textDim, "sans-serif"
+            )
+            updateLabels.add(t)
+            addView(t, lp(4))
+            if (updateInfo != null) addView(glassButton("Update now", true) { installUpdate() }, lp(14))
+            addView(glassButton("Check for updates", false) { checkUpdate(true) }, lp(if (updateInfo != null) 8 else 14))
+        })
+        c.addView(sectionLabel("About"))
+        c.addView(GlassPanel(this).apply {
+            addView(label("Skyline 3D", 17f, Ink.text, "sans-serif-medium"))
+            addView(
+                label(
+                    "Glass: Lumen shader, bending light at every edge. Depth: Depth Anything V2 Small (Apache-2.0). " +
+                        "Cut-outs: Google ML Kit. Fill: MI-GAN (MIT). Runtime: ONNX Runtime.",
+                    12.5f, Ink.textDim, "sans-serif"
+                ), lp(6)
+            )
+        })
+        return scrollPage(c)
+    }
+
+    private fun checkUpdate(manual: Boolean) {
+        Thread {
+            try {
+                val info = Updater.check()
+                runOnUiThread {
+                    if (info != null && info.stamp != Updater.installedStamp(this)) {
+                        updateInfo = info
+                        rebuildPages()
+                        if (manual) toast("Update available")
+                    } else if (manual) toast("You're up to date")
+                }
+            } catch (e: Throwable) {
+                if (manual) runOnUiThread { toast("Couldn't check for updates: ${e.message}") }
+            }
+        }.start()
+    }
+
+    private fun installUpdate() {
+        val info = updateInfo ?: return
+        Thread {
+            try {
+                val apk = Updater.download(this, info) { msg -> runOnUiThread { updateLabels.forEach { it.text = msg } } }
+                runOnUiThread {
+                    if (!Updater.install(this, apk, info)) {
+                        updateLabels.forEach { it.text = "Allow installs from Skyline 3D in the settings that just opened, come back and tap Update now again." }
+                    }
+                }
+            } catch (e: Throwable) {
+                runOnUiThread { updateLabels.forEach { it.text = "Update failed: ${e.message}" } }
+            }
+        }.start()
     }
 
     /**
@@ -183,154 +553,5 @@ class SetActivity : Activity() {
         BeachWallpaper::class.java -> StillRenderer.beach(this, w, h)
         MyPhotoWallpaper::class.java -> StillRenderer.myPhoto(this, w, h)
         else -> StillRenderer.car(this, w, h)
-    }
-
-    // ---------- My photo: pick any photo, cut the subject out, rebuild the background, make a 3D wallpaper ----------
-
-    private val pickCode = 4711
-    private var fillMode = PhotoPipeline.FillMode.OFFLINE
-    private lateinit var photoStatus: TextView
-    private lateinit var photoThumb: ImageView
-    private lateinit var photoSet: LinearLayout
-
-    private fun screenSize(): Pair<Int, Int> {
-        @Suppress("DEPRECATION")
-        val dm = android.util.DisplayMetrics().also { windowManager.defaultDisplay.getRealMetrics(it) }
-        return Pair(minOf(dm.widthPixels, dm.heightPixels), maxOf(dm.widthPixels, dm.heightPixels))
-    }
-
-    private fun myPhotoSection(root: LinearLayout) {
-        val (sw, sh) = screenSize()
-        val panel = GlassPanel(this)
-        panel.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = (16 * dp).toInt() }
-        panel.addView(label("My photo", 22f, Ink.text, "sans-serif-medium"))
-        photoStatus = label(
-            "3D depth works with any photo: rooms, landscapes, objects, people. Nothing is cut out, so there are no tears. Everything runs free on your phone.",
-            13f, Ink.textDim, "sans-serif"
-        )
-        panel.addView(photoStatus, lp(6))
-        panel.addView(glassButton("Choose photo · 3D depth", true) { fillMode = PhotoPipeline.FillMode.DEPTH; pickPhoto() }, lp(16))
-        panel.addView(label("Only for portraits with a clear person standing out:", 11.5f, Ink.textDim, "sans-serif"), lp(14))
-        panel.addView(glassButton("People cut-out · offline fill", false) { fillMode = PhotoPipeline.FillMode.OFFLINE; pickPhoto() }, lp(6))
-        panel.addView(glassButton("People cut-out · free AI fill (80 MB once)", false) { fillMode = PhotoPipeline.FillMode.MIGAN; pickPhoto() }, lp(8))
-        photoThumb = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            visibility = View.GONE
-            rounded(this, 18f)
-        }
-        panel.addView(photoThumb, LinearLayout.LayoutParams((150 * dp).toInt(), (150 * dp * sh / sw).toInt()).apply {
-            topMargin = (18 * dp).toInt(); gravity = Gravity.CENTER_HORIZONTAL
-        })
-        photoSet = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            clipChildren = false
-            visibility = View.GONE
-            addView(glassButton("Set My photo · live 3D", true) { applyWallpaper(MyPhotoWallpaper::class.java) }, lp(14))
-            addView(glassButton("Set My photo · static, glass cards", false) { applyStatic(MyPhotoWallpaper::class.java) }, lp(8))
-        }
-        panel.addView(photoSet)
-        root.addView(panel)
-        refreshPhotoThumb()
-    }
-
-    private fun refreshPhotoThumb() {
-        if (!PhotoPipeline.exists(this)) return
-        Thread {
-            try {
-                val (w, h) = screenSize()
-                val bm = StillRenderer.myPhoto(this, 420, (420f * h / w).toInt())
-                runOnUiThread {
-                    photoThumb.setImageBitmap(bm)
-                    photoThumb.visibility = View.VISIBLE
-                    photoSet.visibility = View.VISIBLE
-                }
-            } catch (e: Throwable) {
-            }
-        }.start()
-    }
-
-    private fun pickPhoto() {
-        startActivityForResult(
-            Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*"; addCategory(Intent.CATEGORY_OPENABLE) },
-            pickCode
-        )
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        val uri: Uri? = data?.data
-        if (requestCode == pickCode && resultCode == RESULT_OK && uri != null) makePhotoWallpaper(uri)
-    }
-
-    private fun makePhotoWallpaper(uri: Uri) {
-        val (w, h) = screenSize()
-        photoStatus.text = "Working…"
-        Thread {
-            val msg = try {
-                val note = PhotoPipeline.make(this, uri, w, h, fillMode, null) { step ->
-                    runOnUiThread { photoStatus.text = step }
-                }
-                "Done. $note Tap a Set button below."
-            } catch (e: PhotoPipeline.Failure) {
-                e.message ?: "Couldn't make the wallpaper."
-            } catch (e: Throwable) {
-                "Something went wrong: ${e.message ?: e.javaClass.simpleName}"
-            }
-            runOnUiThread { photoStatus.text = msg; refreshPhotoThumb() }
-        }.start()
-    }
-
-    // ---------- In-app updates: the new APK installs over this app, no uninstall needed ----------
-
-    private lateinit var updateBanner: GlassPanel
-    private lateinit var updateText: TextView
-    private var updateInfo: Updater.Info? = null
-
-    private fun updateBannerView(): View {
-        updateBanner = GlassPanel(this)
-        updateBanner.visibility = View.GONE
-        updateBanner.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = (16 * dp).toInt() }
-        updateBanner.addView(label("Update available", 18f, Ink.text, "sans-serif-medium"))
-        updateText = label("", 13f, Ink.textDim, "sans-serif")
-        updateBanner.addView(updateText, lp(4))
-        updateBanner.addView(glassButton("Update now", true) { installUpdate() }, lp(12))
-        return updateBanner
-    }
-
-    private fun checkUpdate(manual: Boolean) {
-        Thread {
-            try {
-                val info = Updater.check()
-                runOnUiThread {
-                    if (info != null && info.stamp != Updater.installedStamp(this)) {
-                        updateInfo = info
-                        updateText.text = "A newer build is ready (${info.mb} MB). It installs over this app, so nothing is lost."
-                        updateBanner.visibility = View.VISIBLE
-                        if (manual) Toast.makeText(this, "Update available", Toast.LENGTH_SHORT).show()
-                    } else if (manual) {
-                        Toast.makeText(this, "You're up to date", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            } catch (e: Throwable) {
-                if (manual) runOnUiThread { Toast.makeText(this, "Couldn't check for updates: ${e.message}", Toast.LENGTH_LONG).show() }
-            }
-        }.start()
-    }
-
-    private fun installUpdate() {
-        val info = updateInfo ?: return
-        Thread {
-            try {
-                val apk = Updater.download(this, info) { msg -> runOnUiThread { updateText.text = msg } }
-                runOnUiThread {
-                    if (!Updater.install(this, apk, info)) {
-                        updateText.text = "Allow installs from Skyline 3D in the settings that just opened, come back and tap Update now again."
-                    }
-                }
-            } catch (e: Throwable) {
-                runOnUiThread { updateText.text = "Update failed: ${e.message}" }
-            }
-        }.start()
     }
 }
