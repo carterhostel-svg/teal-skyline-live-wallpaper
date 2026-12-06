@@ -33,14 +33,14 @@ object DepthScene {
     /** [tex] is the refined depth as an image (for the GPU path); [d] is the same depth sampled on the mesh grid (fallback path). */
     class DepthMap(
         val cols: Int, val rows: Int, val d: FloatArray, val focus: Float, val tex: Bitmap,
-        val back: Bitmap? = null, val far: Bitmap? = null, val strength: Float = 1f
+        val strength: Float = 1f, val near: Bitmap? = null, val nearD: Float = 0f, val maxDd: Float = 0.5f
     )
 
     /**
      * Cleans the depth with an edge-aware guided filter (the photo is the guide) so it matches the real object edges,
      * then samples it onto the mesh grid with bilinear filtering. The focus plane (zero movement) is the median depth.
      */
-    fun buildMap(depth: Bitmap, photo: Bitmap, back: Bitmap? = null, far: Bitmap? = null, strength: Float = 1f): DepthMap {
+    fun buildMap(depth: Bitmap, photo: Bitmap, strength: Float = 1f, near: Bitmap? = null, nearD: Float = 0f): DepthMap {
         val dw = depth.width
         val dh = depth.height
         val n = dw * dh
@@ -78,15 +78,20 @@ object DepthScene {
             d[r * (cols + 1) + c] = top * (1 - ty) + bot * ty
         }
         val sorted = dv.copyOf().also { it.sort() }
-        return DepthMap(cols, rows, d, sorted[sorted.size / 2], tex, back, far, strength)
+        val focus = sorted[sorted.size / 2]
+        val lo = sorted[(sorted.size * 0.01f).toInt()]
+        val hi = sorted[(sorted.size * 0.99f).toInt().coerceAtMost(sorted.size - 1)]
+        return DepthMap(cols, rows, d, focus, tex, strength, near, nearD, max(focus - lo, hi - focus).coerceIn(0.05f, 0.8f))
     }
 
-    fun drawPlain(c: Canvas, w: Float, h: Float, photo: Bitmap, paint: Paint) {
+    fun drawPlain(c: Canvas, w: Float, h: Float, photo: Bitmap, paint: Paint, near: Bitmap? = null) {
         val s = max(w / photo.width, h / photo.height) * ZOOM
         val iw = photo.width * s
         val ih = photo.height * s
+        val dst = RectF((w - iw) / 2f, (h - ih) / 2f, (w + iw) / 2f, (h + ih) / 2f)
         c.drawColor(Color.BLACK)
-        c.drawBitmap(photo, null, RectF((w - iw) / 2f, (h - ih) / 2f, (w + iw) / 2f, (h + ih) / 2f), paint)
+        c.drawBitmap(photo, null, dst, paint)
+        if (near != null) c.drawBitmap(near, null, dst, paint)   // the cut-out foreground sits back on top at rest
     }
 
     // ---- reusable drawing state ----
@@ -100,15 +105,8 @@ object DepthScene {
     ): Boolean {
         if (Build.VERSION.SDK_INT < 33 || ParallaxFlags.broken || !c.isHardwareAccelerated) return false
         return try {
-            val bk = m.back
-            val fr = m.far
-            if (bk != null && fr != null) {
-                val r = (gpu as? ParallaxLayered33) ?: ParallaxLayered33().also { gpu = it }
-                r.draw(c, w, h, photo, m.tex, bk, fr, l, tp, s, shx * iw * K, shy * ih * K, m.focus)
-            } else {
-                val r = (gpu as? ParallaxShader33) ?: ParallaxShader33().also { gpu = it }
-                r.draw(c, w, h, photo, m.tex, l, tp, s, shx * iw * K, shy * ih * K, m.focus)
-            }
+            val r = (gpu as? ParallaxShader33) ?: ParallaxShader33().also { gpu = it }
+            r.draw(c, w, h, photo, m.tex, l, tp, s, shx * iw * K, shy * ih * K, m.focus)
         } catch (t: Throwable) {
             ParallaxFlags.broken = true
             false
@@ -157,13 +155,21 @@ object DepthScene {
     }
 
     fun draw(c: Canvas, w: Float, h: Float, photo: Bitmap, m: DepthMap, shx0: Float, shy0: Float, t: Float, dpi: Float, paint: Paint) {
-        val shx = shx0 * m.strength   // hard photos get a gentler swing automatically
-        val shy = shy0 * m.strength
         val s = max(w / photo.width, h / photo.height) * ZOOM
         val iw = photo.width * s
         val ih = photo.height * s
         val l = (w - iw) / 2f
         val tp = (h - ih) / 2f
+        // Hard photos get a gentler swing, and the swing is always capped so the photo's own border can never slide into view
+        // (that's what used to smear streaks along an object that touches the frame).
+        val maxD = max(m.maxDd, if (m.near != null) abs(m.nearD - m.focus).coerceAtMost(0.8f) else 0f)
+        var f = m.strength
+        val needX = abs(shx0) * iw * K * maxD
+        val needY = abs(shy0) * ih * K * maxD
+        if (needX > 1e-3f) f = min(f, ((iw - w) / 2f - 3f).coerceAtLeast(0f) / needX)
+        if (needY > 1e-3f) f = min(f, ((ih - h) / 2f - 3f).coerceAtLeast(0f) / needY)
+        val shx = shx0 * f
+        val shy = shy0 * f
         c.drawColor(Color.BLACK)
         if (!gpuDraw(c, w, h, photo, m, l, tp, s, shx, shy, iw, ih)) {
             val need = (m.cols + 1) * (m.rows + 1) * 2
@@ -175,6 +181,16 @@ object DepthScene {
                 verts[i++] = tp + ih * r / m.rows + shy * ih * K * dd
             }
             c.drawBitmapMesh(photo, m.cols, m.rows, verts, 0, null, 0, paint)
+        }
+
+        // Cut-out foreground: one rigid piece on top, so the object itself is never stretched or bent.
+        val nr = m.near
+        if (nr != null) {
+            val dd = (m.nearD - m.focus).coerceIn(-0.8f, 0.8f)
+            c.save()
+            c.translate(shx * iw * K * dd, shy * ih * K * dd)
+            c.drawBitmap(nr, null, RectF(l, tp, l + iw, tp + ih), paint)
+            c.restore()
         }
         shade(w, h)
 

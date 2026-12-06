@@ -51,8 +51,9 @@ object StillRenderer {
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val bg = BitmapFactory.decodeFile(PhotoPipeline.bgFile(ctx).path)
         if (bg != null && PhotoPipeline.depthFile(ctx).exists()) {
-            DepthScene.drawPlain(Canvas(out), w.toFloat(), h.toFloat(), bg, paint)
-            bg.recycle()
+            val nf = PhotoPipeline.fgFile(ctx).let { if (it.exists()) BitmapFactory.decodeFile(it.path) else null }
+            DepthScene.drawPlain(Canvas(out), w.toFloat(), h.toFloat(), bg, paint, nf)
+            bg.recycle(); nf?.recycle()
             return out
         }
         val fg = BitmapFactory.decodeFile(PhotoPipeline.fgFile(ctx).path)

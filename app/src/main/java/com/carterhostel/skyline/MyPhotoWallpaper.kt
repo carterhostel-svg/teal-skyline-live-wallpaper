@@ -58,17 +58,14 @@ class MyPhotoWallpaper : WallpaperService() {
             val f = PhotoPipeline.fgFile(ctx)
             val df = PhotoPipeline.depthFile(ctx)
             if (!b.exists() || (!f.exists() && !df.exists())) { bg = null; fg = null; depthMap = null; stamp = 0L; return }
-            val bkf = PhotoPipeline.backFile(ctx)
-            val frf = PhotoPipeline.farFile(ctx)
-            val st = b.lastModified() + f.lastModified() + df.lastModified() + bkf.lastModified() + PhotoPipeline.metaFile(ctx).lastModified()
+            val st = b.lastModified() + f.lastModified() + df.lastModified() + PhotoPipeline.metaFile(ctx).lastModified()
             if (st == stamp && bg != null) return
             try {
                 val nb = BitmapFactory.decodeFile(b.path, opts) ?: return
                 if (df.exists()) {
                     val dm = BitmapFactory.decodeFile(df.path, opts) ?: return
-                    val back = if (bkf.exists() && frf.exists()) BitmapFactory.decodeFile(bkf.path, opts) else null
-                    val far = if (back != null) BitmapFactory.decodeFile(frf.path, opts) else null
-                    depthMap = DepthScene.buildMap(dm, nb, if (far != null) back else null, far, PhotoPipeline.readStrength(ctx))
+                    val nf = if (f.exists()) BitmapFactory.decodeFile(f.path, opts) else null
+                    depthMap = DepthScene.buildMap(dm, nb, PhotoPipeline.readStrength(ctx), nf, PhotoPipeline.readNearD(ctx))
                     dm.recycle()
                     fg = null
                     bg = nb
