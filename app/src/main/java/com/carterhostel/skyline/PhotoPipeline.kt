@@ -245,9 +245,11 @@ object PhotoPipeline {
         bgFile(ctx).outputStream().use { photo.compress(Bitmap.CompressFormat.JPEG, 95, it) }
         depthFile(ctx).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         clearExtras(ctx)
-        if (back != null && far != null) {
-            backFile(ctx).outputStream().use { back.compress(Bitmap.CompressFormat.JPEG, 92, it) }
-            farFile(ctx).outputStream().use { far.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val bk = back
+        val fr = far
+        if (bk != null && fr != null) {
+            backFile(ctx).outputStream().use { bk.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+            farFile(ctx).outputStream().use { fr.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
         metaFile(ctx).writeText("strength=$strength")
         fgFile(ctx).delete()
