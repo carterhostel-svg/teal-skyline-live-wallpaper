@@ -170,109 +170,60 @@ object PhotoPipeline {
         val guide = FloatArray(n) { val c = sp[it]; (0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)) / 255f }
         a = DepthRefine.guided(guide, a, dep.w, dep.h, max(3, dep.w / 45), 0.01f)
         a = DepthRefine.guided(guide, a, dep.w, dep.h, max(2, dep.w / 120), 0.0008f)
-        // ---- photo check: how much hidden background would open up at full tilt? ----
-        progress("Checking the photo's edges…")
+        // ---- photo doctor: try each approach, simulate the worst-case tilt, keep the least damaged ----
+        progress("Analysing the photo…")
         val dw = dep.w
         val dh = dep.h
-        val win = max(3, dw / 60)
-        var jumpSum = 0f
-        for (y in 0 until dh) {
-            var rowSum = 0f
-            for (x in 0 until dw - win) {
-                val dj = abs(a[y * dw + x + win] - a[y * dw + x])
-                if (dj > 0.08f) rowSum += dj
-            }
-            jumpSum += rowSum / win
-        }
-        val hidden = (jumpSum / dh) * 0.09f          // share of the photo width that opens up at full swing
+        val pw = photo.width
+        val ph = photo.height
+        val fillQ = 0.6f                                   // how risky an invented background is, relative to smearing
         var note = "3D depth ready."
         var strength = 1f
         var nearD = 0f
         var nearBmp: Bitmap? = null
         var bgOut: Bitmap = photo
         var depthOut: FloatArray = a
-        val pw = photo.width
-        val ph = photo.height
 
-        if (hidden > 0.02f) {
-            progress("Looking for a clear foreground object…")
+        val plain = PhotoDoctor.plan(a, null, 0f, dw, dh, fillQ)
+        strength = plain.strength
+        if (plain.score > 0.012f) {
+            // risky edges: look at the picture and compare the alternatives
+            val labels = PhotoDoctor.labels(photo)
+            val subjectLike = PhotoDoctor.looksLikeSubject(labels)
+            class Cand(val label: String, val mask: BooleanArray?, val plan: PhotoDoctor.Plan, val rank: Float)
+            val cands = ArrayList<Cand>()
+            cands.add(Cand("smooth depth", null, plain, plain.score + 0.05f * (1f - plain.strength)))
             val nm = findNear(a, dw, dh)
             if (nm != null) {
+                val pl = PhotoDoctor.plan(fillFarDepth(a, nm, dw, dh), nm, medianIn(a, nm), dw, dh, fillQ)
+                cands.add(Cand("nearest object cut out", nm, pl, pl.score + 0.05f * (1f - pl.strength) + (if (subjectLike) 0.004f else 0f)))
+            }
+            val sm = subjectMask(photo, dw, dh)
+            if (sm != null) {
+                val pl = PhotoDoctor.plan(fillFarDepth(a, sm, dw, dh), sm, medianIn(a, sm), dw, dh, fillQ)
+                cands.add(Cand("subject cut out", sm, pl, pl.score + 0.05f * (1f - pl.strength) - (if (subjectLike) 0.01f else 0f)))
+            }
+            val win = cands.minByOrNull { it.rank }!!
+            strength = win.plan.strength
+            val seen = if (labels.isEmpty()) "" else " (sees: ${labels.joinToString(", ")})"
+            note += " Photo check$seen: used ${win.label}."
+            if (win.mask != null) {
                 try {
-                    // half-resolution work area keeps memory low; edges are snapped to the photo with the guided filter
-                    val hw = pw / 2
-                    val hh = ph / 2
-                    val small = Bitmap.createScaledBitmap(photo, hw, hh, true)
-                    val sp = IntArray(hw * hh)
-                    small.getPixels(sp, 0, hw, 0, 0, hw, hh)
-                    if (small !== photo) small.recycle()
-                    val guideH = FloatArray(hw * hh) { val c = sp[it]; (0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)) / 255f }
-                    val maskH = FloatArray(hw * hh) { if (nm[min(dh - 1, (it / hw) * dh / hh) * dw + min(dw - 1, (it % hw) * dw / hw)]) 1f else 0f }
-                    var alphaH = DepthRefine.guided(guideH, DepthRefine.box(maskH, hw, hh, 2), hw, hh, 6, 0.002f)
-                    alphaH = FloatArray(hw * hh) { smooth(0.3f, 0.7f, alphaH[it]) }
-
-                    // cut-out layer at full resolution
-                    val src = IntArray(pw * ph)
-                    photo.getPixels(src, 0, pw, 0, 0, pw, ph)
-                    val alpha = FloatArray(pw * ph)
-                    val fgPx = IntArray(pw * ph)
-                    for (y in 0 until ph) for (x in 0 until pw) {
-                        val i = y * pw + x
-                        val al = sampleBilinear(alphaH, hw, hh, x * (hw - 1f) / (pw - 1f), y * (hh - 1f) / (ph - 1f))
-                        alpha[i] = al
-                        val a8 = (al * 255f).roundToInt().coerceIn(0, 255)
-                        fgPx[i] = if (a8 == 0) 0 else Color.argb(a8, Color.red(src[i]), Color.green(src[i]), Color.blue(src[i]))
-                    }
-                    nearBmp = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888).also { it.setPixels(fgPx, 0, pw, 0, 0, pw, ph) }
-
-                    // background: remove the foreground (plus a small halo) and repaint what was behind it
                     progress("Rebuilding the background behind the foreground…")
-                    val grown = DepthRefine.box(FloatArray(hw * hh) { if (alphaH[it] > 0.05f) 1f else 0f }, hw, hh, 3)
-                    val fill = BooleanArray(pw * ph) { grown[min(hh - 1, (it / pw) / 2) * hw + min(hw - 1, (it % pw) / 2)] > 0.01f }
-                    val bgPx = src.copyOf()
-                    var how = "offline fill"
-                    try {
-                        val gp = MiGan.inpaint(ctx, photo, fill, progress)
-                        for (i in bgPx.indices) if (fill[i]) bgPx[i] = gp[i]
-                        how = "free AI fill"
-                    } catch (e: Throwable) {
-                        val near = nearest(BooleanArray(pw * ph) { !fill[it] }, pw, ph).src
-                        for (i in bgPx.indices) {
-                            if (!fill[i]) continue
-                            val q = near[i]
-                            if (q < 0) continue
-                            val x = i % pw
-                            val y = i / pw
-                            val rx = 2 * (q % pw) - x
-                            val ry = 2 * (q / pw) - y
-                            bgPx[i] = if (rx in 0 until pw && ry in 0 until ph && !fill[ry * pw + rx]) src[ry * pw + rx] else src[q]
-                        }
-                    }
-                    bgOut = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888).also { it.setPixels(bgPx, 0, pw, 0, 0, pw, ph) }
-
-                    // depth for the background layer: foreground area takes the depth of the nearest background
-                    val nmGrow = DepthRefine.box(FloatArray(dw * dh) { if (nm[it]) 1f else 0f }, dw, dh, 3)
-                    val valid = BooleanArray(dw * dh) { nmGrow[it] <= 0.01f }
-                    val nsrc = nearest(valid, dw, dh).src
-                    val fd = FloatArray(dw * dh) { if (valid[it] || nsrc[it] < 0) a[it] else a[nsrc[it]] }
-                    depthOut = DepthRefine.box(fd, dw, dh, 2)
-
-                    val nv = ArrayList<Float>()
-                    for (i in 0 until dw * dh) if (nm[i]) nv.add(a[i])
-                    nv.sort()
-                    nearD = nv[nv.size / 2]
-                    val fs = depthOut.copyOf().also { it.sort() }
-                    val farMed = fs[fs.size / 2]
-                    val shiftFrac = abs(nearD - farMed) * 0.09f
-                    strength = (0.07f / max(0.001f, shiftFrac)).coerceIn(0.45f, 1f)
-                    note += " Foreground cut out and the background rebuilt behind it ($how)."
+                    val lay = buildLayered(ctx, photo, win.mask, dw, dh, progress)
+                    nearBmp = lay.near
+                    bgOut = lay.bg
+                    depthOut = win.plan.depthFar
+                    nearD = win.plan.nearD
+                    note += " Background rebuilt (${lay.how})."
                 } catch (e: Throwable) {
                     nearBmp = null; bgOut = photo; depthOut = a; nearD = 0f
+                    strength = plain.strength
+                    note += " (Cut-out failed, kept plain depth.)"
                 }
             }
-            if (nearBmp == null) strength = (0.05f / max(hidden, 0.001f)).coerceIn(0.5f, 1f)
         }
-        if (strength < 0.95f) note += " Tilt was softened a little for this photo."
+        if (strength < 0.95f) note += " Tilt set to ${(strength * 100).roundToInt()}% for a clean result."
 
         progress("Saving…")
         val px = IntArray(n) { val g = (depthOut[it] * 255f).roundToInt().coerceIn(0, 255); Color.rgb(g, g, g) }
@@ -285,6 +236,90 @@ object PhotoPipeline {
         if (nb != null) fgFile(ctx).outputStream().use { nb.compress(Bitmap.CompressFormat.PNG, 100, it) } else fgFile(ctx).delete()
         metaFile(ctx).writeText("strength=$strength\nnearD=$nearD")
         return note
+    }
+
+    private class Layered(val near: Bitmap, val bg: Bitmap, val how: String)
+
+    /** Cuts the masked object out as an alpha layer (edges snapped to the photo) and repaints the background behind it. */
+    private fun buildLayered(ctx: Context, photo: Bitmap, nm: BooleanArray, dw: Int, dh: Int, progress: (String) -> Unit): Layered {
+        val pw = photo.width
+        val ph = photo.height
+        // half-resolution work area keeps memory low; edges are snapped to the photo with the guided filter
+        val hw = pw / 2
+        val hh = ph / 2
+        val small = Bitmap.createScaledBitmap(photo, hw, hh, true)
+        val sp = IntArray(hw * hh)
+        small.getPixels(sp, 0, hw, 0, 0, hw, hh)
+        if (small !== photo) small.recycle()
+        val guideH = FloatArray(hw * hh) { val c = sp[it]; (0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)) / 255f }
+        val maskH = FloatArray(hw * hh) { if (nm[min(dh - 1, (it / hw) * dh / hh) * dw + min(dw - 1, (it % hw) * dw / hw)]) 1f else 0f }
+        var alphaH = DepthRefine.guided(guideH, DepthRefine.box(maskH, hw, hh, 2), hw, hh, 6, 0.002f)
+        alphaH = FloatArray(hw * hh) { smooth(0.3f, 0.7f, alphaH[it]) }
+
+        val src = IntArray(pw * ph)
+        photo.getPixels(src, 0, pw, 0, 0, pw, ph)
+        val fgPx = IntArray(pw * ph)
+        for (y in 0 until ph) for (x in 0 until pw) {
+            val i = y * pw + x
+            val al = sampleBilinear(alphaH, hw, hh, x * (hw - 1f) / (pw - 1f), y * (hh - 1f) / (ph - 1f))
+            val a8 = (al * 255f).roundToInt().coerceIn(0, 255)
+            fgPx[i] = if (a8 == 0) 0 else Color.argb(a8, Color.red(src[i]), Color.green(src[i]), Color.blue(src[i]))
+        }
+        val near = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888).also { it.setPixels(fgPx, 0, pw, 0, 0, pw, ph) }
+
+        val grown = DepthRefine.box(FloatArray(hw * hh) { if (alphaH[it] > 0.05f) 1f else 0f }, hw, hh, 3)
+        val fill = BooleanArray(pw * ph) { grown[min(hh - 1, (it / pw) / 2) * hw + min(hw - 1, (it % pw) / 2)] > 0.01f }
+        val bgPx = src.copyOf()
+        var how = "offline fill"
+        try {
+            val gp = MiGan.inpaint(ctx, photo, fill, progress)
+            for (i in bgPx.indices) if (fill[i]) bgPx[i] = gp[i]
+            how = "free AI fill"
+        } catch (e: Throwable) {
+            val nearSrc = nearest(BooleanArray(pw * ph) { !fill[it] }, pw, ph).src
+            for (i in bgPx.indices) {
+                if (!fill[i]) continue
+                val q = nearSrc[i]
+                if (q < 0) continue
+                val x = i % pw
+                val y = i / pw
+                val rx = 2 * (q % pw) - x
+                val ry = 2 * (q / pw) - y
+                bgPx[i] = if (rx in 0 until pw && ry in 0 until ph && !fill[ry * pw + rx]) src[ry * pw + rx] else src[q]
+            }
+        }
+        val bg = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888).also { it.setPixels(bgPx, 0, pw, 0, 0, pw, ph) }
+        return Layered(near, bg, how)
+    }
+
+    /** Depth for the background layer: the foreground area takes the depth of the nearest background pixel. */
+    private fun fillFarDepth(a: FloatArray, nm: BooleanArray, w: Int, h: Int): FloatArray {
+        val grow = DepthRefine.box(FloatArray(w * h) { if (nm[it]) 1f else 0f }, w, h, 3)
+        val valid = BooleanArray(w * h) { grow[it] <= 0.01f }
+        val nsrc = nearest(valid, w, h).src
+        val fd = FloatArray(w * h) { if (valid[it] || nsrc[it] < 0) a[it] else a[nsrc[it]] }
+        return DepthRefine.box(fd, w, h, 2)
+    }
+
+    private fun medianIn(a: FloatArray, nm: BooleanArray): Float {
+        val v = ArrayList<Float>()
+        for (i in a.indices) if (nm[i]) v.add(a[i])
+        if (v.isEmpty()) return 0f
+        v.sort()
+        return v[v.size / 2]
+    }
+
+    /** The photo's main subject (ML Kit, on the phone) as a mask at depth resolution, or null if none is clear. */
+    private fun subjectMask(photo: Bitmap, w: Int, h: Int): BooleanArray? {
+        return try {
+            val conf = segment(photo)
+            val pw = photo.width
+            val ph = photo.height
+            val raw = BooleanArray(w * h) { conf[min(ph - 1, (it / w) * ph / h) * pw + min(pw - 1, (it % w) * pw / w)] > 0.5f }
+            cleanMask(raw, w, h, 0.02f)
+        } catch (e: Throwable) {
+            null
+        }
     }
 
     /**
@@ -311,12 +346,16 @@ object PhotoPipeline {
         }
         if (bt2 < 0) return null
         val thr = bt2 / (bins - 1f)
-        var raw = BooleanArray(n) { a[it] >= thr }
-        val f0 = raw.count { it }.toFloat() / n
-        if (f0 < 0.012f || f0 > 0.5f) return null
-        // clean: smooth the mask, then drop small islands
-        val sm = DepthRefine.box(FloatArray(n) { if (raw[it]) 1f else 0f }, w, h, 2)
-        raw = BooleanArray(n) { sm[it] > 0.5f }
+        return cleanMask(BooleanArray(n) { a[it] >= thr }, w, h, 0.012f)
+    }
+
+    /** Smooths a mask, drops small islands, and rejects masks that are too small or cover most of the photo. */
+    private fun cleanMask(rawIn: BooleanArray, w: Int, h: Int, minFrac: Float): BooleanArray? {
+        val n = w * h
+        val f0 = rawIn.count { it }.toFloat() / n
+        if (f0 < minFrac || f0 > 0.7f) return null
+        val sm = DepthRefine.box(FloatArray(n) { if (rawIn[it]) 1f else 0f }, w, h, 2)
+        val raw = BooleanArray(n) { sm[it] > 0.5f }
         val label = IntArray(n)
         val keep = BooleanArray(n)
         val stack = IntArray(n)
@@ -343,7 +382,7 @@ object PhotoPipeline {
             if (area >= n * 0.004f) for (i in members) keep[i] = true
         }
         val f1 = keep.count { it }.toFloat() / n
-        return if (f1 in 0.01f..0.5f) keep else null
+        return if (f1 >= minFrac * 0.8f && f1 <= 0.7f) keep else null
     }
 
     private fun sampleBilinear(a: FloatArray, w: Int, h: Int, fx: Float, fy: Float): Float {

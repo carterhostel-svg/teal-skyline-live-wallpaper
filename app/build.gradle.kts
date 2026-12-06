@@ -35,6 +35,7 @@ android {
 
 dependencies {
     implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
+    implementation("com.google.mlkit:image-labeling:17.0.9")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.19.2")
     implementation("androidx.core:core:1.12.0")
 }
