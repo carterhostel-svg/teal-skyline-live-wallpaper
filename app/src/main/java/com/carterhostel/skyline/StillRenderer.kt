@@ -65,12 +65,12 @@ object StillRenderer {
 
     fun metal(ctx: Context, w: Int, h: Int): Bitmap {
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val grid = MetalStore.readGrid(ctx)
+        val info = MetalStore.readInfo(ctx)
         val bg = BitmapFactory.decodeFile(MetalStore.bgFile(ctx).path)
-        if (grid == null || bg == null) { Canvas(out).drawColor(Color.rgb(8, 16, 22)); return out }
-        val mid = (grid.second / 2) * grid.first + grid.first / 2
+        if (info == null || bg == null) { Canvas(out).drawColor(Color.rgb(8, 16, 22)); return out }
+        val mid = (info.rows / 2) * info.cols + info.cols / 2
         val fr = BitmapFactory.decodeFile(MetalStore.frameFile(ctx, mid).path)
-        MetalScene.draw(Canvas(out), w.toFloat(), h.toFloat(), bg, arrayOf(fr), 1, 1, 0f, 0f, paint)
+        MetalScene.draw(Canvas(out), w.toFloat(), h.toFloat(), bg, fr, info.box, paint)
         bg.recycle(); fr?.recycle()
         return out
     }

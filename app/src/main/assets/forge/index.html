@@ -1205,7 +1205,7 @@ window.CFMath = (function () {
   $('#wpBtn').addEventListener('click', async function () {
     if (!window.AndroidForge) { say('This button works inside the Skyline 3D app.', 'err'); return; }
     var cfg = JSON.parse(AndroidForge.config());
-    var cols = 5, rows = 3, yaw = 26, pitch = 13, W = cfg.w, H = cfg.h;
+    var cols = 9, rows = 5, yaw = 26, pitch = 13, W = cfg.w, H = cfg.h;
     var wb = $('#wpBtn'); wb.disabled = true; var oldTxt = wb.textContent;
     var spinWas = S.spin; S.spin = false;
     var baseSpin = spinAngle, baseRot0 = S.rot[0];

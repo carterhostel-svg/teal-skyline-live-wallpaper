@@ -2,6 +2,7 @@ package com.carterhostel.skyline
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -35,12 +36,66 @@ object MetalStore {
         metaFile(ctx).delete()
     }
 
-    fun writeGrid(ctx: Context, cols: Int, rows: Int) { metaFile(ctx).writeText("$cols $rows") }
+    /** cols x rows views; box = where the (cropped) views sit inside the full screen frame, as 0..1 fractions. */
+    class Info(val cols: Int, val rows: Int, val box: FloatArray)
 
-    fun readGrid(ctx: Context): Pair<Int, Int>? = try {
+    private val FULL = floatArrayOf(0f, 0f, 1f, 1f)
+
+    fun writeInfo(ctx: Context, cols: Int, rows: Int, box: FloatArray) {
+        metaFile(ctx).writeText("$cols $rows ${box[0]} ${box[1]} ${box[2]} ${box[3]}")
+    }
+
+    fun readInfo(ctx: Context): Info? = try {
         val p = metaFile(ctx).readText().trim().split(" ")
-        Pair(p[0].toInt(), p[1].toInt())
+        val box = if (p.size >= 6) floatArrayOf(p[2].toFloat(), p[3].toFloat(), p[4].toFloat(), p[5].toFloat()) else FULL
+        Info(p[0].toInt(), p[1].toInt(), box)
     } catch (e: Exception) { null }
+
+    fun readGrid(ctx: Context): Pair<Int, Int>? = readInfo(ctx)?.let { Pair(it.cols, it.rows) }
+
+    fun writeGrid(ctx: Context, cols: Int, rows: Int) { writeInfo(ctx, cols, rows, readInfo(ctx)?.box ?: FULL) }
+
+    /**
+     * The chrome only fills part of each screen-sized view, so every view is cropped to the box that contains the form in
+     * ANY view. That keeps memory small enough to hold many views, which is what makes the turning smooth.
+     */
+    fun cropFrames(ctx: Context, cols: Int, rows: Int): FloatArray {
+        val n = cols * rows
+        var minX = Int.MAX_VALUE; var minY = Int.MAX_VALUE; var maxX = -1; var maxY = -1
+        var fw = 0; var fh = 0
+        for (i in 0 until n) {
+            val bmp = BitmapFactory.decodeFile(frameFile(ctx, i).path) ?: continue
+            fw = bmp.width; fh = bmp.height
+            val px = IntArray(fw * fh)
+            bmp.getPixels(px, 0, fw, 0, 0, fw, fh)
+            for (y in 0 until fh) {
+                val row = y * fw
+                for (x in 0 until fw) {
+                    if ((px[row + x] ushr 24) > 6) {
+                        if (x < minX) minX = x
+                        if (x > maxX) maxX = x
+                        if (y < minY) minY = y
+                        if (y > maxY) maxY = y
+                    }
+                }
+            }
+            bmp.recycle()
+        }
+        if (maxX < 0 || fw == 0) return FULL
+        val m = 6
+        val x0 = (minX - m).coerceAtLeast(0)
+        val y0 = (minY - m).coerceAtLeast(0)
+        val x1 = (maxX + 1 + m).coerceAtMost(fw)
+        val y1 = (maxY + 1 + m).coerceAtMost(fh)
+        for (i in 0 until n) {
+            val bmp = BitmapFactory.decodeFile(frameFile(ctx, i).path) ?: continue
+            val crop = Bitmap.createBitmap(bmp, x0, y0, x1 - x0, y1 - y0)
+            frameFile(ctx, i).outputStream().use { crop.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            if (crop !== bmp) crop.recycle()
+            bmp.recycle()
+        }
+        return floatArrayOf(x0.toFloat() / fw, y0.toFloat() / fh, x1.toFloat() / fw, y1.toFloat() / fh)
+    }
 
     fun style(ctx: Context): Int = ctx.getSharedPreferences("metal", Context.MODE_PRIVATE).getInt("style", 0).coerceIn(0, STYLES.size - 1)
     fun setStyle(ctx: Context, i: Int) { ctx.getSharedPreferences("metal", Context.MODE_PRIVATE).edit().putInt("style", i).apply() }
@@ -65,6 +120,6 @@ object MetalStore {
         c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
         bgFile(ctx).outputStream().use { bm.compress(Bitmap.CompressFormat.JPEG, 92, it) }
         bm.recycle()
-        readGrid(ctx)?.let { writeGrid(ctx, it.first, it.second) }
+        readInfo(ctx)?.let { writeInfo(ctx, it.cols, it.rows, it.box) }   // rewrite so the live wallpaper reloads
     }
 }

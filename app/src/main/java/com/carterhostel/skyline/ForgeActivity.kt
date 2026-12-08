@@ -83,7 +83,7 @@ class ForgeActivity : Activity() {
             val dm = resources.displayMetrics
             val sw = minOf(dm.widthPixels, dm.heightPixels)
             val sh = maxOf(dm.widthPixels, dm.heightPixels)
-            val w = 480
+            val w = 600
             val h = (w.toFloat() * sh / sw).roundToInt()
             return "{\"w\":$w,\"h\":$h}"
         }
@@ -99,7 +99,8 @@ class ForgeActivity : Activity() {
         @JavascriptInterface
         fun done(cols: Int, rows: Int) {
             val ctx = this@ForgeActivity
-            MetalStore.writeGrid(ctx, cols, rows)
+            val box = MetalStore.cropFrames(ctx, cols, rows)
+            MetalStore.writeInfo(ctx, cols, rows, box)
             val dm = resources.displayMetrics
             val sw = minOf(dm.widthPixels, dm.heightPixels)
             val sh = maxOf(dm.widthPixels, dm.heightPixels)
