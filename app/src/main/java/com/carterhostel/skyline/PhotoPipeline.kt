@@ -177,7 +177,7 @@ object PhotoPipeline {
         val pw = photo.width
         val ph = photo.height
         val fillQ = 0.6f                                   // how risky an invented background is, relative to smearing
-        var note = "3D depth ready."
+        var note = "3D depth ready" + (if (DepthNet.lastDownloaded) " (depth model downloaded now)." else " (used the saved depth model, no download).")
         var strength = 1f
         var nearD = 0f
         var nearBmp: Bitmap? = null

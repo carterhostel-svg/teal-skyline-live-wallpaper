@@ -25,7 +25,15 @@ object MiGan {
     fun ready(ctx: Context) = modelFile(ctx).let { it.exists() && it.length() > MIN_BYTES }
 
     private fun download(ctx: Context, progress: (String) -> Unit) {
+        ModelLog.log(ctx, "fill: downloading AI fill model (" + (if (modelFile(ctx).exists()) "saved copy too small" else "no saved copy") + ")")
         ModelDownload.fetch(MODEL_URL, modelFile(ctx), MIN_BYTES, "AI model", progress)
+    }
+
+    fun ensure(ctx: Context, progress: (String) -> Unit) { if (!ready(ctx)) download(ctx, progress) }
+
+    fun status(ctx: Context): String {
+        val f = modelFile(ctx)
+        return "AI fill model (80 MB): " + (if (ready(ctx)) "saved, ${f.length() / 1_000_000} MB" else if (f.exists()) "partly downloaded" else "not downloaded")
     }
 
     /** Returns the repainted photo as ARGB pixels. [fill] is true where pixels must be repainted. */

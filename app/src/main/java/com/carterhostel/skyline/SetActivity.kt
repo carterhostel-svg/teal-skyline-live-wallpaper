@@ -483,6 +483,13 @@ class SetActivity : Activity() {
             if (updateInfo != null) addView(glassButton("Update now", true) { installUpdate() }, lp(14))
             addView(glassButton("Check for updates", false) { checkUpdate(true) }, lp(if (updateInfo != null) 8 else 14))
         })
+        c.addView(sectionLabel("Free AI models"))
+        c.addView(GlassPanel(this).apply {
+            addView(label("Saved on this phone", 17f, Ink.text, "sans-serif-medium"))
+            val t = label(ModelLog.status(this@SetActivity), 12.5f, Ink.textDim, "sans-serif")
+            addView(t, lp(6))
+            addView(glassButton("Download models now (once)", false) { prefetchModels(t) }, lp(12))
+        })
         c.addView(sectionLabel("About"))
         c.addView(GlassPanel(this).apply {
             addView(label("Skyline 3D", 17f, Ink.text, "sans-serif-medium"))
@@ -495,6 +502,20 @@ class SetActivity : Activity() {
             )
         })
         return scrollPage(c)
+    }
+
+    private fun prefetchModels(t: TextView) {
+        t.text = "Starting…"
+        Thread {
+            val msg = try {
+                DepthNet.ensure(this) { m -> runOnUiThread { t.text = m } }
+                MiGan.ensure(this) { m -> runOnUiThread { t.text = m } }
+                null
+            } catch (e: Throwable) {
+                "Download stopped: ${e.message ?: e.javaClass.simpleName}\n"
+            }
+            runOnUiThread { t.text = (msg ?: "") + ModelLog.status(this) }
+        }.start()
     }
 
     private fun checkUpdate(manual: Boolean) {

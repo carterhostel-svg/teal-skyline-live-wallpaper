@@ -25,6 +25,45 @@ object DepthNet {
 
     class Depth(val w: Int, val h: Int, val v: FloatArray)
 
+    /** Set by [estimate]: did this call have to download a model, and which one ran. Shown in the finished message. */
+    @Volatile var lastDownloaded = false
+    @Volatile var lastModel = ""
+
+    private fun order(ctx: Context): List<String> {
+        val dir = ctx.filesDir
+        fun count(n: String) = try { File(dir, "depth_$n.fails").readText().trim().toInt() } catch (e: Exception) { 0 }
+        var names = MODELS.map { it.first }.filter { count(it) < 2 }
+        if (names.isEmpty()) { MODELS.forEach { File(dir, "depth_${it.first}.fails").delete() }; names = MODELS.map { it.first } }
+        val preferred = try { File(dir, "depth_good.txt").readText().trim() } catch (e: Exception) { "" }
+        return names.sortedBy { n -> if (n == preferred) 0 else if (File(dir, "depth_$n").exists()) 1 else 2 }
+    }
+
+    /** Makes sure a depth model is saved on the phone (for the "Download models now" button). */
+    fun ensure(ctx: Context, progress: (String) -> Unit) {
+        val name = order(ctx).first()
+        val minBytes = MODELS.first { it.first == name }.second
+        val f = File(ctx.filesDir, "depth_$name")
+        if (f.exists() && f.length() >= minBytes) { ModelLog.log(ctx, "depth model $name already saved (${f.length() / 1_000_000} MB)"); return }
+        ModelLog.log(ctx, "manual download of depth model $name")
+        ModelDownload.fetch(BASE + name, f, minBytes, "depth model", progress)
+    }
+
+    fun status(ctx: Context): String {
+        val dir = ctx.filesDir
+        val good = try { File(dir, "depth_good.txt").readText().trim() } catch (e: Exception) { "" }
+        return MODELS.joinToString("\n") { (n, min) ->
+            val f = File(dir, "depth_$n")
+            val strikes = try { File(dir, "depth_$n.fails").readText().trim() } catch (e: Exception) { "0" }
+            val label = if (n.contains("quant")) "Depth model (small, 28 MB)" else "Depth model (full, 99 MB)"
+            val st = when {
+                f.exists() && f.length() >= min -> "saved, ${f.length() / 1_000_000} MB" + (if (n == good) ", in use" else "")
+                f.exists() -> "partly downloaded (${f.length() / 1_000_000} MB)"
+                else -> "not downloaded"
+            }
+            "$label: $st" + (if (strikes != "0") " · failed to run $strikes×" else "")
+        }
+    }
+
     /**
      * Each model is downloaded at most once and kept. The model that worked last time is tried first, and a model that
      * keeps failing on this phone is remembered and never fetched again. (Before, a failed run deleted the file, so the
@@ -36,19 +75,23 @@ object DepthNet {
         fun fails(n: String) = File(dir, "depth_$n.fails")
         fun count(n: String) = try { fails(n).readText().trim().toInt() } catch (e: Exception) { 0 }
 
-        var names = MODELS.map { it.first }.filter { count(it) < 2 }
-        if (names.isEmpty()) { MODELS.forEach { fails(it.first).delete() }; names = MODELS.map { it.first } }
-        val preferred = try { good.readText().trim() } catch (e: Exception) { "" }
-        names = names.sortedBy { n -> if (n == preferred) 0 else if (File(dir, "depth_$n").exists()) 1 else 2 }
-
+        lastDownloaded = false
+        lastModel = ""
+        val names = order(ctx)
+        ModelLog.log(ctx, "depth: order ${names.joinToString { n -> val f = File(dir, "depth_$n"); "$n(" + (if (f.exists()) "${f.length() / 1_000_000}MB" else "missing") + ")" }}")
         var last: Throwable? = null
         for (name in names) {
             val minBytes = MODELS.first { it.first == name }.second
             val f = File(dir, "depth_$name")
             try {
-                if (!f.exists() || f.length() < minBytes) ModelDownload.fetch(BASE + name, f, minBytes, "depth model", progress)
+                if (!f.exists() || f.length() < minBytes) {
+                    ModelLog.log(ctx, "depth: downloading $name (" + (if (f.exists()) "saved copy too small: ${f.length()} bytes" else "no saved copy") + ")")
+                    ModelDownload.fetch(BASE + name, f, minBytes, "depth model", progress)
+                    lastDownloaded = true
+                }
             } catch (e: Throwable) {
                 last = e          // network trouble: keep whatever we already have and try the next model
+                ModelLog.log(ctx, "depth: download of $name failed: ${e.message}")
                 continue
             }
             try {
@@ -56,12 +99,16 @@ object DepthNet {
                 val d = run(f, photo)
                 good.writeText(name)
                 fails(name).delete()
+                lastModel = name
+                ModelLog.log(ctx, "depth: $name ran OK" + (if (lastDownloaded) " (downloaded this time)" else " (saved copy, no download)"))
                 return d
             } catch (e: OutOfMemoryError) {
+                ModelLog.log(ctx, "depth: $name ran out of memory")
                 throw Exception("Not enough free memory for the depth model - close other apps and try again.")
             } catch (e: Throwable) {
                 last = e
                 fails(name).writeText((count(name) + 1).toString())   // two strikes and this model is skipped; the file is kept
+                ModelLog.log(ctx, "depth: $name failed to run (strike ${count(name)}): ${e.message ?: e.javaClass.simpleName}")
             }
         }
         throw Exception("depth model failed: ${last?.message ?: last?.javaClass?.simpleName}")
