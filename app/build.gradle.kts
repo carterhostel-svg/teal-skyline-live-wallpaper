@@ -13,6 +13,7 @@ android {
         val run = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionCode = run
         versionName = "1.$run"
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }   // real phones only; halves the download
     }
     // one fixed signing key for every build, so new APKs install over the old one instead of needing an uninstall
     signingConfigs {

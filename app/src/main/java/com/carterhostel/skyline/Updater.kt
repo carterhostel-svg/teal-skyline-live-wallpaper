@@ -57,38 +57,76 @@ object Updater {
         return null
     }
 
+    /** Downloads the APK, resuming if the connection drops, then checks it is complete, readable, newer and signed by the same key. */
     fun download(ctx: Context, info: Info, progress: (String) -> Unit): File {
         val dir = File(ctx.cacheDir, "updates").also { it.mkdirs() }
         val out = File(dir, "Skyline3D.apk")
         val tmp = File(dir, "Skyline3D.part")
-        val c = URL(info.url).openConnection() as HttpURLConnection
-        c.connectTimeout = 20000
-        c.readTimeout = 60000
-        c.instanceFollowRedirects = true
-        if (c.responseCode != 200) throw Exception("download failed (HTTP ${c.responseCode})")
-        val total = c.contentLengthLong
-        var done = 0L
-        var lastMb = -1L
-        c.inputStream.use { ins ->
-            tmp.outputStream().use { o ->
-                val buf = ByteArray(64 * 1024)
-                while (true) {
-                    val r = ins.read(buf)
-                    if (r < 0) break
-                    o.write(buf, 0, r)
-                    done += r
-                    val mb = done / 1_000_000
-                    if (mb != lastMb) {
-                        lastMb = mb
-                        progress("Downloading the update: $mb" + (if (total > 0) " / ${total / 1_000_000}" else "") + " MB")
+        tmp.delete()
+        var attempt = 0
+        while (true) {
+            try {
+                var have = if (tmp.exists()) tmp.length() else 0L
+                val c = URL(info.url).openConnection() as HttpURLConnection
+                c.connectTimeout = 20000
+                c.readTimeout = 60000
+                c.instanceFollowRedirects = true
+                if (have > 0) c.setRequestProperty("Range", "bytes=$have-")
+                val code = c.responseCode
+                if (code == 200 && have > 0) { tmp.delete(); have = 0 }          // the server ignored the range: start over
+                if (code != 200 && code != 206) throw java.io.IOException("HTTP $code")
+                val total = have + c.contentLengthLong
+                var done = have
+                var lastMb = -1L
+                c.inputStream.use { ins ->
+                    java.io.FileOutputStream(tmp, have > 0).use { o ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val r = ins.read(buf)
+                            if (r < 0) break
+                            o.write(buf, 0, r)
+                            done += r
+                            val mb = done / 1_000_000
+                            if (mb != lastMb) {
+                                lastMb = mb
+                                progress("Downloading the update: $mb" + (if (total > have) " / ${total / 1_000_000}" else "") + " MB")
+                            }
+                        }
                     }
                 }
+                if (c.contentLengthLong > 0 && tmp.length() != total) throw java.io.IOException("the download stopped early")
+                break
+            } catch (e: java.io.IOException) {
+                attempt++
+                if (attempt >= 5) throw Exception("the download kept failing (${e.message}). Check your connection and try again.")
+                progress("Connection dropped, resuming… ($attempt)")
+                Thread.sleep(1500)
             }
         }
         if (tmp.length() < 1_000_000) { tmp.delete(); throw Exception("download was incomplete") }
         out.delete()
         if (!tmp.renameTo(out)) throw Exception("couldn't save the update")
+        verify(ctx, out)
         return out
+    }
+
+    /** Catches a broken or mismatched APK here, with a clear reason, instead of leaving Android to say "problem with the package". */
+    private fun verify(ctx: Context, apk: File) {
+        val pm = ctx.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= 28) android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES else 0
+        val pi = pm.getPackageArchiveInfo(apk.path, flags)
+            ?: run { apk.delete(); throw Exception("the downloaded file can't be read, so it was incomplete. Tap Update now to download it again.") }
+        @Suppress("DEPRECATION")
+        val newVc = if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode else pi.versionCode.toLong()
+        if (newVc <= versionCode(ctx)) { apk.delete(); throw Exception("this build (${pi.versionName}) is not newer than the one installed (${versionName(ctx)}).") }
+        if (Build.VERSION.SDK_INT >= 28) {
+            val mine = pm.getPackageInfo(ctx.packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES).signingInfo?.apkContentsSigners
+            val theirs = pi.signingInfo?.apkContentsSigners
+            if (mine != null && theirs != null && mine.isNotEmpty() && theirs.isNotEmpty() && mine[0] != theirs[0]) {
+                apk.delete()
+                throw Exception("this build is signed with a different key than the installed app, so Android refuses to update it. Uninstall Skyline 3D once, then install the new APK.")
+            }
+        }
     }
 
     /** Opens Android's installer on the downloaded APK. Returns false if the user first has to allow installs from this app. */
