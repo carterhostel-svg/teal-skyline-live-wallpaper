@@ -25,51 +25,46 @@ object DepthNet {
 
     class Depth(val w: Int, val h: Int, val v: FloatArray)
 
+    /**
+     * Each model is downloaded at most once and kept. The model that worked last time is tried first, and a model that
+     * keeps failing on this phone is remembered and never fetched again. (Before, a failed run deleted the file, so the
+     * 28 MB model was downloaded again on every wallpaper.)
+     */
     fun estimate(ctx: Context, photo: Bitmap, progress: (String) -> Unit): Depth {
+        val dir = ctx.filesDir
+        val good = File(dir, "depth_good.txt")
+        fun fails(n: String) = File(dir, "depth_$n.fails")
+        fun count(n: String) = try { fails(n).readText().trim().toInt() } catch (e: Exception) { 0 }
+
+        var names = MODELS.map { it.first }.filter { count(it) < 2 }
+        if (names.isEmpty()) { MODELS.forEach { fails(it.first).delete() }; names = MODELS.map { it.first } }
+        val preferred = try { good.readText().trim() } catch (e: Exception) { "" }
+        names = names.sortedBy { n -> if (n == preferred) 0 else if (File(dir, "depth_$n").exists()) 1 else 2 }
+
         var last: Throwable? = null
-        for ((name, minBytes) in MODELS) {
+        for (name in names) {
+            val minBytes = MODELS.first { it.first == name }.second
+            val f = File(dir, "depth_$name")
             try {
-                val f = File(ctx.filesDir, "depth_$name")
-                if (!f.exists() || f.length() < minBytes) download(name, f, minBytes, progress)
+                if (!f.exists() || f.length() < minBytes) ModelDownload.fetch(BASE + name, f, minBytes, "depth model", progress)
+            } catch (e: Throwable) {
+                last = e          // network trouble: keep whatever we already have and try the next model
+                continue
+            }
+            try {
                 progress("Reading the depth of your photo…")
-                return run(f, photo)
+                val d = run(f, photo)
+                good.writeText(name)
+                fails(name).delete()
+                return d
+            } catch (e: OutOfMemoryError) {
+                throw Exception("Not enough free memory for the depth model - close other apps and try again.")
             } catch (e: Throwable) {
                 last = e
-                File(ctx.filesDir, "depth_$name").delete()
+                fails(name).writeText((count(name) + 1).toString())   // two strikes and this model is skipped; the file is kept
             }
         }
         throw Exception("depth model failed: ${last?.message ?: last?.javaClass?.simpleName}")
-    }
-
-    private fun download(name: String, dest: File, minBytes: Long, progress: (String) -> Unit) {
-        val tmp = File(dest.parentFile, dest.name + ".part")
-        val conn = URL(BASE + name).openConnection() as HttpURLConnection
-        conn.connectTimeout = 30000
-        conn.readTimeout = 60000
-        conn.instanceFollowRedirects = true
-        if (conn.responseCode != 200) throw Exception("download failed (HTTP ${conn.responseCode})")
-        val total = conn.contentLengthLong
-        var done = 0L
-        var lastMb = -1L
-        conn.inputStream.use { ins ->
-            tmp.outputStream().use { out ->
-                val buf = ByteArray(64 * 1024)
-                while (true) {
-                    val r = ins.read(buf)
-                    if (r < 0) break
-                    out.write(buf, 0, r)
-                    done += r
-                    val mb = done / 1_000_000
-                    if (mb != lastMb) {
-                        lastMb = mb
-                        progress("Downloading the free depth model (one time): $mb" + (if (total > 0) " / ${total / 1_000_000}" else "") + " MB")
-                    }
-                }
-            }
-        }
-        if (tmp.length() < minBytes) { tmp.delete(); throw Exception("download was incomplete") }
-        dest.delete()
-        if (!tmp.renameTo(dest)) throw Exception("couldn't save the model file")
     }
 
     private fun run(modelFile: File, photo: Bitmap): Depth {

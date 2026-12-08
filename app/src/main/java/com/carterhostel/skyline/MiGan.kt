@@ -25,34 +25,7 @@ object MiGan {
     fun ready(ctx: Context) = modelFile(ctx).let { it.exists() && it.length() > MIN_BYTES }
 
     private fun download(ctx: Context, progress: (String) -> Unit) {
-        val tmp = File(ctx.filesDir, "migan.part")
-        val conn = URL(MODEL_URL).openConnection() as HttpURLConnection
-        conn.connectTimeout = 30000
-        conn.readTimeout = 60000
-        conn.instanceFollowRedirects = true
-        if (conn.responseCode != 200) throw Exception("model download failed (HTTP ${conn.responseCode})")
-        val total = conn.contentLengthLong
-        var done = 0L
-        var lastMb = -1L
-        conn.inputStream.use { ins ->
-            tmp.outputStream().use { out ->
-                val buf = ByteArray(64 * 1024)
-                while (true) {
-                    val r = ins.read(buf)
-                    if (r < 0) break
-                    out.write(buf, 0, r)
-                    done += r
-                    val mb = done / 1_000_000
-                    if (mb != lastMb) {
-                        lastMb = mb
-                        progress("Downloading the free AI model (one time): $mb" + (if (total > 0) " / ${total / 1_000_000}" else "") + " MB")
-                    }
-                }
-            }
-        }
-        if (tmp.length() < MIN_BYTES) { tmp.delete(); throw Exception("model download was incomplete") }
-        modelFile(ctx).delete()
-        if (!tmp.renameTo(modelFile(ctx))) throw Exception("couldn't save the model file")
+        ModelDownload.fetch(MODEL_URL, modelFile(ctx), MIN_BYTES, "AI model", progress)
     }
 
     /** Returns the repainted photo as ARGB pixels. [fill] is true where pixels must be repainted. */

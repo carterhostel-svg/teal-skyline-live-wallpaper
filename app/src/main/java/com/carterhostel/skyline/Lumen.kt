@@ -18,7 +18,8 @@ import kotlin.math.min
 
 /**
  * "Lumen" glass, ported from the Lumen web demo: one full-screen shader draws the backdrop image and, inside every
- * glass pane, bends it at the edges, splits red from blue like thick glass, and drifts a slow water ripple across it.
+ * glass pane, bends it hard at the edges (a thin rim that catches the light) and leaves the middle as calm, clear glass:
+ * no animation inside the pane and only a hint of colour splitting.
  * The shader source is the same GLSL as the web version; only the plumbing (GLSurfaceView + pane registry) is native.
  */
 interface GlassPane { val glassRadius: Float }
@@ -241,23 +242,6 @@ vec3 bg(vec2 p) {
   return texture2D(u_img, uv).rgb;
 }
 
-vec2 water(vec2 p, out float caus) {
-  vec2 d = vec2(0.); float tr = 0.;
-  for (int i = 0; i < 4; i++) {
-    float fi = float(i);
-    float a = .55 + fi * 1.9;
-    vec2 dir = vec2(cos(a), sin(a));
-    float k = TAU / 110. * (1. + fi * .45);
-    float s = (3. + 2. * fi - 5. * step(2.5, fi)) * (mod(fi, 2.) < .5 ? 1. : -1.);
-    float w = 1. / (1. + fi * .7);
-    float ph = dot(dir, p) * k + s * u_t + fi * 1.3;
-    d += w * cos(ph) * dir;
-    tr += -w * sin(ph) * k;
-  }
-  caus = clamp(1. / max(abs(1. + tr * 3.), .3) - 1., 0., 1.5);
-  return d * 1.8;
-}
-
 float sdb(vec2 p, vec4 r, float rad) {
   vec2 h = r.zw * .5;
   vec2 q = abs(p - (r.xy + h)) - h + rad;
@@ -290,24 +274,28 @@ vec3 pane(vec2 p, vec4 r, float rad, float br, float dim, vec3 col) {
   vec2 n = normalize(vec2(sdbs(p + vec2(1., 0.), r, rad) - sdbs(p - vec2(1., 0.), r, rad),
                           sdbs(p + vec2(0., 1.), r, rad) - sdbs(p - vec2(0., 1.), r, rad)) + 1e-5);
   float dist = max(-d, 0.);
-  float B = min(64., min(r.z, r.w) * .5);
+  // Thin rim: the bending is concentrated in a narrow band along the edge and is stronger than before.
+  float B = min(40., min(r.z, r.w) * .5);
   vec2 c = r.xy + r.zw * .5;
   vec2 q2 = p - c;
   vec2 inset = r.zw * .5 - abs(q2);
   vec2 tt = clamp(inset / B, 0., 1.);
   vec2 prof2 = pow(1. - sqrt(tt * (2. - tt)), vec2(.7));
-  vec2 disp = -sign(q2) * prof2 * (1. - tt) * B * 3.2;
+  vec2 disp = -sign(q2) * prof2 * (1. - tt) * B * 4.6;
   float prof = max(prof2.x, prof2.y);
-  float caus;
-  vec2 wv = water(p, caus);
-  vec2 vap = 5. * vec2(sin(p.y * .021 + 3. * u_t), cos(p.x * .017 - 3. * u_t));
-  vec2 off = disp + wv + vap;
-  float f = .26 * prof;
-  vec3 g = vec3(bgb(p + off * (1. + f), br).r, bgb(p + off, br).g, bgb(p + off * (1. - f), br).b);
+  // Middle of the pane: plain clear glass with a soft frost (no ripple, no drift). Only the rim bends the picture.
+  vec3 g = bgb(p + disp, br + 2.5);
+  // Colour fringing is kept small and only appears right on the rim.
+  float f = .075 * prof;
+  float fr = smoothstep(.04, .2, prof);
+  if (fr > 0.) {
+    g.r = mix(g.r, bg(p + disp * (1. + f)).r, fr);
+    g.b = mix(g.b, bg(p + disp * (1. - f)).b, fr);
+  }
   g *= dim;
-  g *= 1. - smoothstep(.25, 1., (p.y - r.y) / r.w) * .06;
-  float facing = abs(n.y);
-  g *= 1. - .22 * (1. - smoothstep(.5, 1.5, dist)) * (1. - facing);
+  // The rim catches more light: a soft bright edge instead of the old dark one.
+  g += vec3(.16, .17, .18) * pow(prof, 2.2);
+  g *= 1. - smoothstep(.25, 1., (p.y - r.y) / r.w) * .05;
   return mix(col, g, 1. - smoothstep(-1., 1., d));
 }
 
