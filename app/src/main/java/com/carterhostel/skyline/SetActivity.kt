@@ -49,6 +49,20 @@ class SetActivity : Activity() {
     private var tab = 0
     private var detailOpen = false
 
+    // ---- guards: nothing the app starts may fire twice, queue up, or pop up after the person has moved on ----
+    private var resumedNow = false
+    private var launchToken = 0                       // bumped when a newer request starts or the app leaves the screen
+    private var lastTap = 0L
+    private val busy: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /** Ignores a second tap that lands within a moment of the first (double taps used to start everything twice). */
+    private fun tapOk(): Boolean {
+        val n = android.os.SystemClock.uptimeMillis()
+        if (n - lastTap < 900) return false
+        lastTap = n
+        return true
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Updater.promotePending(this)
@@ -85,8 +99,9 @@ class SetActivity : Activity() {
         checkUpdate(false)
     }
 
-    override fun onResume() { super.onResume(); lumen.onResume() }
-    override fun onPause() { lumen.onPause(); super.onPause() }
+    override fun onResume() { super.onResume(); resumedNow = true; lumen.onResume() }
+    override fun onPause() { resumedNow = false; lumen.onPause(); super.onPause() }
+    override fun onStop() { launchToken++; super.onStop() }   // anything still waiting to open a screen is cancelled
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
@@ -114,7 +129,7 @@ class SetActivity : Activity() {
 
     private fun glassButton(text: String, primary: Boolean, onClick: () -> Unit) = GlassButton(this, primary).apply {
         this.text = text
-        setOnClickListener { onClick() }
+        setOnClickListener { if (tapOk()) onClick() }
     }
 
     private fun rounded(view: View, radiusDp: Float) {
@@ -240,7 +255,7 @@ class SetActivity : Activity() {
         addView(label(wp.tag.uppercase(), 10.5f, Ink.accent, "sans-serif-medium").apply { letterSpacing = 0.16f }, lp(12))
         addView(label(wp.title, 17f, Ink.text, "sans-serif-medium"), lp(2))
         addView(label(wp.caption, 12.5f, Ink.textDim, "sans-serif"), lp(2))
-        setOnClickListener { openDetail(wp) }
+        setOnClickListener { if (tapOk()) openDetail(wp) }
     }
 
     private fun homePage(): View {
@@ -299,7 +314,7 @@ class SetActivity : Activity() {
             addView(label(wp.title, 17f, Ink.text, "sans-serif-medium"), lp(2))
             addView(label(wp.caption, 12.5f, Ink.textDim, "sans-serif"), lp(2))
         })
-        setOnClickListener { openDetail(wp) }
+        setOnClickListener { if (tapOk()) openDetail(wp) }
     }
 
     private fun libraryPage(): View {
@@ -430,10 +445,15 @@ class SetActivity : Activity() {
     private val forgeCode = 5150
 
     private fun setMetalBackdrop(i: Int) {
+        if (!busy.add("metal")) return
         val (sw, sh) = screenSize()
         Thread {
-            MetalStore.setStyle(this, i)
-            MetalStore.makeBackdrop(this, 720, (720f * sh / sw).toInt(), i)
+            try {
+                MetalStore.setStyle(this, i)
+                MetalStore.makeBackdrop(this, 720, (720f * sh / sw).toInt(), i)
+            } finally {
+                busy.remove("metal")
+            }
             runOnUiThread { rebuildPages() }
         }.start()
     }
@@ -454,6 +474,7 @@ class SetActivity : Activity() {
     }
 
     private fun makePhotoWallpaper(uri: Uri) {
+        if (!busy.add("photo")) { toast("Still working on the last photo - one moment."); return }
         val (w, h) = screenSize()
         photoStatus?.text = "Working…"
         Thread {
@@ -469,6 +490,7 @@ class SetActivity : Activity() {
             } catch (e: Throwable) {
                 "Something went wrong: ${e.message ?: e.javaClass.simpleName}"
             }
+            busy.remove("photo")
             runOnUiThread {
                 if (ok) { rebuildPages(); photoStatus?.text = msg } else photoStatus?.text = msg
             }
@@ -517,6 +539,7 @@ class SetActivity : Activity() {
     }
 
     private fun prefetchModels(t: TextView) {
+        if (!busy.add("models")) { toast("Already downloading - one moment."); return }
         t.text = "Starting…"
         Thread {
             val msg = try {
@@ -526,6 +549,7 @@ class SetActivity : Activity() {
             } catch (e: Throwable) {
                 "Download stopped: ${e.message ?: e.javaClass.simpleName}\n"
             }
+            busy.remove("models")
             runOnUiThread { t.text = (msg ?: "") + ModelLog.status(this) }
         }.start()
     }
@@ -549,16 +573,20 @@ class SetActivity : Activity() {
 
     private fun installUpdate() {
         val info = updateInfo ?: return
+        if (!busy.add("update")) { toast("Already downloading the update."); return }
         Thread {
             try {
                 val apk = Updater.download(this, info) { msg -> runOnUiThread { updateLabels.forEach { it.text = msg } } }
                 runOnUiThread {
+                    if (!resumedNow || isFinishing || isDestroyed) return@runOnUiThread   // person left: don't pop the installer up later
                     if (!Updater.install(this, apk, info)) {
                         updateLabels.forEach { it.text = "Allow installs from Skyline 3D in the settings that just opened, come back and tap Update now again." }
                     }
                 }
             } catch (e: Throwable) {
                 runOnUiThread { updateLabels.forEach { it.text = "Update failed: ${e.message}" } }
+            } finally {
+                busy.remove("update")
             }
         }.start()
     }
@@ -568,6 +596,7 @@ class SetActivity : Activity() {
      * frosted glass cards, folders and dock over it.
      */
     private fun applyStatic(service: Class<*>) {
+        if (!busy.add("apply")) { toast("Still preparing the wallpaper - one moment."); return }
         Thread {
             var ok = true
             try {
@@ -582,6 +611,7 @@ class SetActivity : Activity() {
             } catch (e: Exception) {
                 ok = false
             }
+            busy.remove("apply")
             runOnUiThread {
                 Toast.makeText(this, if (ok) "Static wallpaper set" else "Could not set wallpaper", Toast.LENGTH_SHORT).show()
             }
@@ -593,33 +623,44 @@ class SetActivity : Activity() {
      * wallpaper. So the matching still is saved as the static wallpaper first, then the live wallpaper is applied on top.
      */
     private fun applyWallpaper(service: Class<*>) {
+        if (!busy.add("apply")) { toast("Still preparing the wallpaper - one moment."); return }
+        val token = ++launchToken
+        Toast.makeText(this, "Preparing the wallpaper…", Toast.LENGTH_SHORT).show()
         Thread {
             try {
-                @Suppress("DEPRECATION")
-                val dm = android.util.DisplayMetrics().also { windowManager.defaultDisplay.getRealMetrics(it) }
-                val w = minOf(dm.widthPixels, dm.heightPixels)
-                val h = maxOf(dm.widthPixels, dm.heightPixels)
-                val bm = still(service, w, h)
-                WallpaperManager.getInstance(this).setBitmap(
-                    bm, null, true, WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK
-                )
-            } catch (e: Exception) {
-            }
-            runOnUiThread {
                 try {
-                    startActivity(
-                        Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).putExtra(
-                            WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
-                            ComponentName(this, service)
-                        )
+                    @Suppress("DEPRECATION")
+                    val dm = android.util.DisplayMetrics().also { windowManager.defaultDisplay.getRealMetrics(it) }
+                    val w = minOf(dm.widthPixels, dm.heightPixels)
+                    val h = maxOf(dm.widthPixels, dm.heightPixels)
+                    val bm = still(service, w, h)
+                    WallpaperManager.getInstance(this).setBitmap(
+                        bm, null, true, WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK
                     )
                 } catch (e: Exception) {
-                    try {
-                        startActivity(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER))
-                    } catch (e2: Exception) {
-                        Toast.makeText(this, "Open Wallpaper settings and pick Skyline 3D", Toast.LENGTH_LONG).show()
+                }
+                runOnUiThread {
+                    // Open Android's preview only if this is still the latest request, the app is on screen, and it isn't closing.
+                    // Otherwise a late launch used to pop the "Set wallpaper" page up again after it had been closed.
+                    if (token == launchToken && resumedNow && !isFinishing && !isDestroyed) {
+                        try {
+                            startActivity(
+                                Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).putExtra(
+                                    WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
+                                    ComponentName(this, service)
+                                )
+                            )
+                        } catch (e: Exception) {
+                            try {
+                                startActivity(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER))
+                            } catch (e2: Exception) {
+                                Toast.makeText(this, "Open Wallpaper settings and pick Skyline 3D", Toast.LENGTH_LONG).show()
+                            }
+                        }
                     }
                 }
+            } finally {
+                busy.remove("apply")
             }
         }.start()
     }
