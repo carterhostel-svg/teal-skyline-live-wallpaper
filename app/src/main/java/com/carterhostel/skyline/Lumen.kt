@@ -275,13 +275,13 @@ vec3 pane(vec2 p, vec4 r, float rad, float br, float dim, vec3 col) {
                           sdbs(p + vec2(0., 1.), r, rad) - sdbs(p - vec2(0., 1.), r, rad)) + 1e-5);
   float dist = max(-d, 0.);
   // Thin rim: the bending is concentrated in a narrow band along the edge and is stronger than before.
-  float B = min(40., min(r.z, r.w) * .5);
+  float B = min(22., min(r.z, r.w) * .5);
   vec2 c = r.xy + r.zw * .5;
   vec2 q2 = p - c;
   vec2 inset = r.zw * .5 - abs(q2);
   vec2 tt = clamp(inset / B, 0., 1.);
   vec2 prof2 = pow(1. - sqrt(tt * (2. - tt)), vec2(.7));
-  vec2 disp = -sign(q2) * prof2 * (1. - tt) * B * 4.6;
+  vec2 disp = -sign(q2) * prof2 * (1. - tt) * B * 3.0;
   float prof = max(prof2.x, prof2.y);
   // Middle of the pane: plain clear glass with a soft frost (no ripple, no drift). Only the rim bends the picture.
   vec3 g = bgb(p + disp, br + 2.5);

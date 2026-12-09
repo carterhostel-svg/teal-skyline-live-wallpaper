@@ -14,12 +14,12 @@ import java.nio.ByteBuffer
 
 /**
  * Free, on-device inpainting with MI-GAN (Picsart AI Research, MIT licence), run through ONNX Runtime.
- * The ~80 MB model file is downloaded once from Hugging Face and then works offline.
+ * The model file (about 30 MB) is downloaded once from Hugging Face and then works offline.
  * The ONNX "pipeline" takes a uint8 RGB image and a uint8 mask (255 = keep, 0 = fill) and returns the repainted image.
  */
 object MiGan {
     private const val MODEL_URL = "https://huggingface.co/andraniksargsyan/migan/resolve/main/migan_pipeline_v2.onnx"
-    private const val MIN_BYTES = 40_000_000L
+    private const val MIN_BYTES = 5_000_000L          // sanity floor only; completeness is checked against the server's size
 
     fun modelFile(ctx: Context) = File(ctx.filesDir, "migan_pipeline_v2.onnx")
     fun ready(ctx: Context) = modelFile(ctx).let { it.exists() && it.length() > MIN_BYTES }
@@ -33,7 +33,7 @@ object MiGan {
 
     fun status(ctx: Context): String {
         val f = modelFile(ctx)
-        return "AI fill model (80 MB): " + (if (ready(ctx)) "saved, ${f.length() / 1_000_000} MB" else if (f.exists()) "partly downloaded" else "not downloaded")
+        return "AI fill model (about 30 MB): " + (if (ready(ctx)) "saved, ${f.length() / 1_000_000} MB" else if (f.exists()) "partly downloaded" else "not downloaded")
     }
 
     /** Returns the repainted photo as ARGB pixels. [fill] is true where pixels must be repainted. */

@@ -54,7 +54,19 @@ class SetActivity : Activity() {
         Updater.promotePending(this)
         window.statusBarColor = Ink.bg
         window.navigationBarColor = Color.rgb(6, 12, 16)
-        homePhoto = BitmapFactory.decodeResource(resources, R.drawable.cliff_photo, BitmapFactory.Options().apply { inSampleSize = 2 })
+        homePhoto = run {
+            val cut = BitmapFactory.decodeResource(resources, R.drawable.cliff_photo, BitmapFactory.Options().apply { inSampleSize = 2 })
+            val sky = BitmapFactory.decodeResource(resources, R.drawable.cliff_sky)
+            val out = Bitmap.createBitmap(cut.width, cut.height, Bitmap.Config.ARGB_8888)
+            val cv = android.graphics.Canvas(out)
+            val k = maxOf(cut.width / sky.width.toFloat(), cut.height / sky.height.toFloat())
+            val sw = sky.width * k
+            val sh = sky.height * k
+            cv.drawBitmap(sky, null, android.graphics.RectF((cut.width - sw) / 2f, (cut.height - sh) / 2f, (cut.width + sw) / 2f, (cut.height + sh) / 2f), null)
+            cv.drawBitmap(cut, 0f, 0f, null)
+            cut.recycle(); sky.recycle()
+            out
+        }
         lumen = LumenView(this).also { it.setBackdropPhoto(homePhoto) }
         host = FrameLayout(this)
         detailHost = FrameLayout(this).apply { visibility = View.GONE }
@@ -62,7 +74,7 @@ class SetActivity : Activity() {
         val root = FrameLayout(this)
         root.setBackgroundColor(Ink.bg)
         root.addView(lumen, FrameLayout.LayoutParams(-1, -1))
-        root.addView(host, FrameLayout.LayoutParams(-1, -1))
+        root.addView(host, FrameLayout.LayoutParams(-1, -1).apply { bottomMargin = (92 * dp).toInt() })
         root.addView(nav, FrameLayout.LayoutParams(-1, (66 * dp).toInt()).apply {
             gravity = Gravity.BOTTOM
             leftMargin = (18 * dp).toInt(); rightMargin = (18 * dp).toInt(); bottomMargin = (14 * dp).toInt()
@@ -382,7 +394,7 @@ class SetActivity : Activity() {
             addView(glassButton("Choose photo · 3D depth", true) { fillMode = PhotoPipeline.FillMode.DEPTH; pickPhoto() }, lp(16))
             addView(label("Only for portraits with a clear person standing out:", 11.5f, Ink.textDim, "sans-serif"), lp(16))
             addView(glassButton("People cut-out · offline fill", false) { fillMode = PhotoPipeline.FillMode.OFFLINE; pickPhoto() }, lp(6))
-            addView(glassButton("People cut-out · free AI fill (80 MB once)", false) { fillMode = PhotoPipeline.FillMode.MIGAN; pickPhoto() }, lp(8))
+            addView(glassButton("People cut-out · free AI fill (one-time download)", false) { fillMode = PhotoPipeline.FillMode.MIGAN; pickPhoto() }, lp(8))
             if (PhotoPipeline.exists(this@SetActivity)) {
                 addView(glassButton("Open my photo wallpaper", false) { openDetail(myPhotoWp) }, lp(14))
             }
