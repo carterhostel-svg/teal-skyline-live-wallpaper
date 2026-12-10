@@ -56,7 +56,17 @@ class SetActivity : Activity() {
     private var resumedNow = false
     private var launchToken = 0                       // bumped when a newer request starts or the app leaves the screen
     private var lastTap = 0L
-    private val busy: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet<String>())
+    private val busyAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** Marks a job as running. A job that hangs or crashes can never block its buttons for more than 3 minutes. */
+    private fun begin(key: String): Boolean {
+        val now = android.os.SystemClock.uptimeMillis()
+        val t = busyAt[key]
+        if (t != null && now - t < 180_000L) return false
+        busyAt[key] = now
+        return true
+    }
+    private fun end(key: String) { busyAt.remove(key) }
 
     /** Ignores a second tap that lands within a moment of the first (double taps used to start everything twice). */
     private fun tapOk(): Boolean = true   // kept for older call sites; each button now has its own short guard (see guarded)
@@ -253,11 +263,18 @@ class SetActivity : Activity() {
     /** Every photo wallpaper ever made, newest first. A photo made before the library existed is adopted on first look. */
     private fun creationWps(): List<Wp> {
         var items = Creations.list(this)
-        if (items.isEmpty() && PhotoPipeline.exists(this)) {
+        if (items.none { it.ready } && PhotoPipeline.exists(this)) {
             Creations.archiveCurrent(this, PhotoPipeline.bgFile(this).lastModified())
             items = Creations.list(this)
         }
-        return items.map { Wp("creation:${it.id}", it.title, "Made from your own picture", "Your photo", 0, MyPhotoWallpaper::class.java, it) }
+        return items.map {
+            val cap = when (it.status) {
+                "working" -> "Still being made…"
+                "failed" -> "Your picture is saved - tap to try again"
+                else -> "Made from your own picture"
+            }
+            Wp("creation:${it.id}", it.title, cap, "Your photo", 0, MyPhotoWallpaper::class.java, it)
+        }
     }
 
     private fun allWallpapers(): List<Wp> {
@@ -381,9 +398,24 @@ class SetActivity : Activity() {
         c.addView(label(wp.tag.uppercase(), 11f, Ink.accent, "sans-serif-medium").apply { letterSpacing = 0.2f; gravity = Gravity.CENTER }, lp(20))
         c.addView(label(wp.title, 28f, Ink.text, "sans-serif-black").apply { letterSpacing = -0.02f; gravity = Gravity.CENTER }, lp(4))
         c.addView(label(wp.caption, 14f, Ink.textDim, "sans-serif").apply { gravity = Gravity.CENTER }, lp(6))
-        c.addView(glassButton("Set live 3D", true) { applyWallpaper(wp) }, lp(24))
-        c.addView(glassButton("Set static · glass cards", false) { applyStatic(wp) }, lp(10))
-        c.addView(label("Live 3D follows your tilt. Static keeps your launcher's frosted cards.", 12f, Ink.textDim, "sans-serif").apply { gravity = Gravity.CENTER }, lp(12))
+        val unfinished = wp.item?.let { !it.ready } == true
+        if (unfinished) {
+            val u = wp.item!!
+            c.addView(label(
+                if (u.status == "working") "This photo is still being made. Your picture is already saved here."
+                else "Making the 3D version didn't finish" + (if (u.message.isNotBlank()) " (${u.message})" else "") + ". Your picture is safe - try again, or delete it.",
+                13f, Ink.textDim, "sans-serif"
+            ).apply { gravity = Gravity.CENTER }, lp(20))
+            if (u.status == "failed" && u.source.exists()) c.addView(glassButton("Try again · 3D depth", true) {
+                closeDetail()
+                fillMode = PhotoPipeline.FillMode.DEPTH
+                makePhotoWallpaper(Uri.fromFile(u.source), u)
+            }, lp(18))
+        } else {
+            c.addView(glassButton("Set live 3D", true) { applyWallpaper(wp) }, lp(24))
+            c.addView(glassButton("Set static · glass cards", false) { applyStatic(wp) }, lp(10))
+            c.addView(label("Live 3D follows your tilt. Static keeps your launcher's frosted cards.", 12f, Ink.textDim, "sans-serif").apply { gravity = Gravity.CENTER }, lp(12))
+        }
         wp.item?.let { item ->
             var armed = false
             val del = GlassButton(this, false)
@@ -486,14 +518,14 @@ class SetActivity : Activity() {
     private val forgeCode = 5150
 
     private fun setMetalBackdrop(i: Int) {
-        if (!busy.add("metal")) return
+        if (!begin("metal")) return
         val (sw, sh) = screenSize()
         Thread {
             try {
                 MetalStore.setStyle(this, i)
                 MetalStore.makeBackdrop(this, 720, (720f * sh / sw).toInt(), i)
             } finally {
-                busy.remove("metal")
+                end("metal")
             }
             runOnUiThread { rebuildPages() }
         }.start()
@@ -514,27 +546,36 @@ class SetActivity : Activity() {
         if (requestCode == forgeCode && resultCode == RESULT_OK && MetalStore.exists(this)) { rebuildPages(); openDetail(metalWp) }
     }
 
-    private fun makePhotoWallpaper(uri: Uri) {
-        if (!busy.add("photo")) { toast("Still working on the last photo - one moment."); return }
+    private fun makePhotoWallpaper(uri: Uri, retry: Creations.Item? = null) {
+        if (!begin("photo")) { toast("Still working on the last photo - one moment."); return }
         val (w, h) = screenSize()
-        photoStatus?.text = "Working…"
+        photoStatus?.text = "Saving your picture…"
         Thread {
             var ok = false
+            var item: Creations.Item? = null
             val msg = try {
+                // 1) the picture goes into the Library first, so it is never lost
+                item = retry?.let { Creations.retryStart(it) } ?: Creations.begin(this, uri)
+                runOnUiThread { rebuildPages(); photoStatus?.text = "Working…" }
+                // 2) make the 3D version
                 val note = PhotoPipeline.make(this, uri, w, h, fillMode, null) { step ->
                     runOnUiThread { photoStatus?.text = step }
                 }
+                // 3) keep the result next to it
+                item = Creations.finish(this, item)
                 ok = true
-                try { Creations.archiveCurrent(this) } catch (e: Throwable) { }
                 "Done. $note It's kept in your Library."
             } catch (e: PhotoPipeline.Failure) {
-                e.message ?: "Couldn't make the wallpaper."
+                item?.let { Creations.fail(it, e.message ?: "failed") }
+                (e.message ?: "Couldn't make the wallpaper.") + " Your picture is saved in the Library - open it to try again."
             } catch (e: Throwable) {
-                "Something went wrong: ${e.message ?: e.javaClass.simpleName}"
+                item?.let { Creations.fail(it, e.message ?: e.javaClass.simpleName) }
+                "Something went wrong: ${e.message ?: e.javaClass.simpleName}. Your picture is saved in the Library - open it to try again."
             }
-            busy.remove("photo")
+            end("photo")
             runOnUiThread {
-                if (ok) { rebuildPages(); photoStatus?.text = msg } else photoStatus?.text = msg
+                rebuildPages()
+                photoStatus?.text = msg
             }
         }.start()
     }
@@ -581,7 +622,7 @@ class SetActivity : Activity() {
     }
 
     private fun prefetchModels(t: TextView) {
-        if (!busy.add("models")) { toast("Already downloading - one moment."); return }
+        if (!begin("models")) { toast("Already downloading - one moment."); return }
         t.text = "Starting…"
         Thread {
             val msg = try {
@@ -591,7 +632,7 @@ class SetActivity : Activity() {
             } catch (e: Throwable) {
                 "Download stopped: ${e.message ?: e.javaClass.simpleName}\n"
             }
-            busy.remove("models")
+            end("models")
             runOnUiThread { t.text = (msg ?: "") + ModelLog.status(this) }
         }.start()
     }
@@ -615,7 +656,7 @@ class SetActivity : Activity() {
 
     private fun installUpdate() {
         val info = updateInfo ?: return
-        if (!busy.add("update")) { toast("Already downloading the update."); return }
+        if (!begin("update")) { toast("Already downloading the update."); return }
         Thread {
             try {
                 val apk = Updater.download(this, info) { msg -> runOnUiThread { updateLabels.forEach { it.text = msg } } }
@@ -628,7 +669,7 @@ class SetActivity : Activity() {
             } catch (e: Throwable) {
                 runOnUiThread { updateLabels.forEach { it.text = "Update failed: ${e.message}" } }
             } finally {
-                busy.remove("update")
+                end("update")
             }
         }.start()
     }
@@ -639,7 +680,7 @@ class SetActivity : Activity() {
      */
     private fun applyStatic(wp: Wp) {
         val service = wp.service
-        if (!busy.add("apply")) { toast("Still preparing the wallpaper - one moment."); return }
+        if (!begin("apply")) { toast("Still preparing the wallpaper - one moment."); return }
         Thread {
             var ok = true
             try {
@@ -652,10 +693,11 @@ class SetActivity : Activity() {
                 WallpaperManager.getInstance(this).setBitmap(
                     bm, null, true, WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK
                 )
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 ok = false
+            } finally {
+                end("apply")
             }
-            busy.remove("apply")
             runOnUiThread {
                 Toast.makeText(this, if (ok) "Static wallpaper set" else "Could not set wallpaper", Toast.LENGTH_SHORT).show()
             }
@@ -668,7 +710,7 @@ class SetActivity : Activity() {
      */
     private fun applyWallpaper(wp: Wp) {
         val service = wp.service
-        if (!busy.add("apply")) { toast("Still preparing the wallpaper - one moment."); return }
+        if (!begin("apply")) { toast("Still preparing the wallpaper - one moment."); return }
         val token = ++launchToken
         Toast.makeText(this, "Preparing the wallpaper…", Toast.LENGTH_SHORT).show()
         Thread {
@@ -683,7 +725,7 @@ class SetActivity : Activity() {
                     WallpaperManager.getInstance(this).setBitmap(
                         bm, null, true, WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK
                     )
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
                 }
                 runOnUiThread {
                     // Open Android's preview only if this is still the latest request, the app is on screen, and it isn't closing.
@@ -706,7 +748,7 @@ class SetActivity : Activity() {
                     }
                 }
             } finally {
-                busy.remove("apply")
+                end("apply")
             }
         }.start()
     }
