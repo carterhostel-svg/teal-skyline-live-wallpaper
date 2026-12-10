@@ -274,28 +274,22 @@ vec3 pane(vec2 p, vec4 r, float rad, float br, float dim, vec3 col) {
   vec2 n = normalize(vec2(sdbs(p + vec2(1., 0.), r, rad) - sdbs(p - vec2(1., 0.), r, rad),
                           sdbs(p + vec2(0., 1.), r, rad) - sdbs(p - vec2(0., 1.), r, rad)) + 1e-5);
   float dist = max(-d, 0.);
-  // Thin rim: the bending is concentrated in a narrow band along the edge and is stronger than before.
-  float B = min(22., min(r.z, r.w) * .5);
-  vec2 c = r.xy + r.zw * .5;
-  vec2 q2 = p - c;
-  vec2 inset = r.zw * .5 - abs(q2);
-  vec2 tt = clamp(inset / B, 0., 1.);
-  vec2 prof2 = pow(1. - sqrt(tt * (2. - tt)), vec2(.7));
-  vec2 disp = -sign(q2) * prof2 * (1. - tt) * B * 3.0;
-  float prof = max(prof2.x, prof2.y);
-  // Middle of the pane: plain clear glass with a soft frost (no ripple, no drift). Only the rim bends the picture.
-  vec3 g = bgb(p + disp, br + 2.5);
-  // Colour fringing is kept small and only appears right on the rim.
-  float f = .075 * prof;
-  float fr = smoothstep(.04, .2, prof);
-  if (fr > 0.) {
-    g.r = mix(g.r, bg(p + disp * (1. + f)).r, fr);
-    g.b = mix(g.b, bg(p + disp * (1. - f)).b, fr);
+  // Crystal clear: from W dp inside the edge to the middle the pane shows the picture exactly as it is outside it
+  // (no frost, no shift, no blur difference). Only the thin rim bends the light, along the edge's own normal.
+  float W = min(18., min(r.z, r.w) * .5);
+  float bend = pow(1. - clamp(dist / W, 0., 1.), 2.2);      // 1 at the edge, exactly 0 beyond W
+  vec2 off = -n * bend * 54.;
+  vec3 g = bgb(p + off, br);
+  if (bend > .02) {                                          // tiny colour fringe, only on the rim
+    float f = .055 * bend;
+    g.r = bgb(p + off * (1. + f), br).r;
+    g.b = bgb(p + off * (1. - f), br).b;
   }
   g *= dim;
-  // The rim catches more light: a soft bright edge instead of the old dark one.
-  g += vec3(.16, .17, .18) * pow(prof, 2.2);
-  g *= 1. - smoothstep(.25, 1., (p.y - r.y) / r.w) * .05;
+  // Light catching the bevel (brighter on the top-left edges) and a hairline at the very edge.
+  float lit = .35 + .65 * max(dot(n, normalize(vec2(-.55, -.83))), 0.);
+  g += vec3(.15, .16, .17) * pow(bend, 1.6) * lit;
+  g += vec3(.16) * (1. - smoothstep(0., 1.4, dist)) * (.5 + .5 * lit);
   return mix(col, g, 1. - smoothstep(-1., 1., d));
 }
 
