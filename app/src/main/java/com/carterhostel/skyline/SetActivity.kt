@@ -28,7 +28,10 @@ import android.widget.Toast
  * and a detail screen for each wallpaper. Same flow as typical wallpaper apps: Discover -> Preview -> Personalize -> Set.
  */
 class SetActivity : Activity() {
-    private class Wp(val id: String, val title: String, val caption: String, val tag: String, val thumb: Int, val service: Class<*>)
+    private class Wp(
+        val id: String, val title: String, val caption: String, val tag: String, val thumb: Int, val service: Class<*>,
+        val item: Creations.Item? = null
+    )
 
     private val catalog = listOf(
         Wp("coupe", "Teal Skyline coupe", "Night skyline with the car in front", "Layered 3D", R.drawable.car_thumb, SkylineWallpaper::class.java),
@@ -56,11 +59,15 @@ class SetActivity : Activity() {
     private val busy: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet<String>())
 
     /** Ignores a second tap that lands within a moment of the first (double taps used to start everything twice). */
-    private fun tapOk(): Boolean {
-        val n = android.os.SystemClock.uptimeMillis()
-        if (n - lastTap < 900) return false
-        lastTap = n
-        return true
+    private fun tapOk(): Boolean = true   // kept for older call sites; each button now has its own short guard (see guarded)
+
+    /** Each button ignores only its own accidental double-tap (0.45 s), so tapping different buttons quickly always works. */
+    private fun guarded(action: () -> Unit): View.OnClickListener {
+        var last = 0L
+        return View.OnClickListener {
+            val n = android.os.SystemClock.uptimeMillis()
+            if (n - last >= 450) { last = n; action() }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -129,7 +136,7 @@ class SetActivity : Activity() {
 
     private fun glassButton(text: String, primary: Boolean, onClick: () -> Unit) = GlassButton(this, primary).apply {
         this.text = text
-        setOnClickListener { if (tapOk()) onClick() }
+        setOnClickListener(guarded { onClick() })
     }
 
     private fun rounded(view: View, radiusDp: Float) {
@@ -150,6 +157,9 @@ class SetActivity : Activity() {
 
     private fun thumbBitmap(wp: Wp): Bitmap {
         if (wp.thumb != 0) return BitmapFactory.decodeResource(resources, wp.thumb)
+        wp.item?.let { it ->
+            if (it.thumb.exists()) BitmapFactory.decodeFile(it.thumb.path)?.let { b -> return b }
+        }
         val (w, h) = screenSize()
         return if (wp.id == "metal") StillRenderer.metal(this, 540, (540f * h / w).toInt()) else StillRenderer.myPhoto(this, 540, (540f * h / w).toInt())
     }
@@ -240,10 +250,20 @@ class SetActivity : Activity() {
 
     // ---------- Home ----------
 
+    /** Every photo wallpaper ever made, newest first. A photo made before the library existed is adopted on first look. */
+    private fun creationWps(): List<Wp> {
+        var items = Creations.list(this)
+        if (items.isEmpty() && PhotoPipeline.exists(this)) {
+            Creations.archiveCurrent(this, PhotoPipeline.bgFile(this).lastModified())
+            items = Creations.list(this)
+        }
+        return items.map { Wp("creation:${it.id}", it.title, "Made from your own picture", "Your photo", 0, MyPhotoWallpaper::class.java, it) }
+    }
+
     private fun allWallpapers(): List<Wp> {
         val l = ArrayList(catalog)
         if (MetalStore.exists(this)) l.add(metalWp)
-        if (PhotoPipeline.exists(this)) l.add(myPhotoWp)
+        l.addAll(creationWps())
         return l
     }
 
@@ -255,7 +275,7 @@ class SetActivity : Activity() {
         addView(label(wp.tag.uppercase(), 10.5f, Ink.accent, "sans-serif-medium").apply { letterSpacing = 0.16f }, lp(12))
         addView(label(wp.title, 17f, Ink.text, "sans-serif-medium"), lp(2))
         addView(label(wp.caption, 12.5f, Ink.textDim, "sans-serif"), lp(2))
-        setOnClickListener { if (tapOk()) openDetail(wp) }
+        setOnClickListener(guarded { openDetail(wp) })
     }
 
     private fun homePage(): View {
@@ -314,12 +334,12 @@ class SetActivity : Activity() {
             addView(label(wp.title, 17f, Ink.text, "sans-serif-medium"), lp(2))
             addView(label(wp.caption, 12.5f, Ink.textDim, "sans-serif"), lp(2))
         })
-        setOnClickListener { if (tapOk()) openDetail(wp) }
+        setOnClickListener(guarded { openDetail(wp) })
     }
 
     private fun libraryPage(): View {
         val c = column()
-        c.addView(titleBlock("LIBRARY", "Yours.", "Wallpapers you saved and the ones you made."))
+        c.addView(titleBlock("LIBRARY", "Yours.", "Every wallpaper you save, and every photo you make, stays here until you delete it."))
         val saved = allWallpapers().filter { favs().contains(it.id) }
         c.addView(sectionLabel("Saved"))
         if (saved.isEmpty()) {
@@ -329,7 +349,8 @@ class SetActivity : Activity() {
             })
         } else for (wp in saved) c.addView(rowCard(wp))
         c.addView(sectionLabel("Made by you"))
-        if (PhotoPipeline.exists(this)) c.addView(rowCard(myPhotoWp))
+        val mine = creationWps()
+        if (mine.isNotEmpty()) for (wp in mine) c.addView(rowCard(wp))
         else c.addView(GlassPanel(this).apply {
             addView(label("No creations yet", 17f, Ink.text, "sans-serif-medium"))
             addView(label("Make a 3D wallpaper from your own photo in Studio.", 13f, Ink.textDim, "sans-serif"), lp(4))
@@ -360,9 +381,28 @@ class SetActivity : Activity() {
         c.addView(label(wp.tag.uppercase(), 11f, Ink.accent, "sans-serif-medium").apply { letterSpacing = 0.2f; gravity = Gravity.CENTER }, lp(20))
         c.addView(label(wp.title, 28f, Ink.text, "sans-serif-black").apply { letterSpacing = -0.02f; gravity = Gravity.CENTER }, lp(4))
         c.addView(label(wp.caption, 14f, Ink.textDim, "sans-serif").apply { gravity = Gravity.CENTER }, lp(6))
-        c.addView(glassButton("Set live 3D", true) { applyWallpaper(wp.service) }, lp(24))
-        c.addView(glassButton("Set static · glass cards", false) { applyStatic(wp.service) }, lp(10))
+        c.addView(glassButton("Set live 3D", true) { applyWallpaper(wp) }, lp(24))
+        c.addView(glassButton("Set static · glass cards", false) { applyStatic(wp) }, lp(10))
         c.addView(label("Live 3D follows your tilt. Static keeps your launcher's frosted cards.", 12f, Ink.textDim, "sans-serif").apply { gravity = Gravity.CENTER }, lp(12))
+        wp.item?.let { item ->
+            var armed = false
+            val del = GlassButton(this, false)
+            del.text = "Delete from library"
+            del.setOnClickListener {
+                if (!armed) {
+                    armed = true
+                    del.text = "Tap again to delete for good"
+                    del.postDelayed({ armed = false; del.text = "Delete from library" }, 3500)
+                } else {
+                    Creations.delete(item)
+                    val f = favs(); f.remove(wp.id)
+                    getSharedPreferences("lib", MODE_PRIVATE).edit().putStringSet("fav", f).apply()
+                    closeDetail()
+                    rebuildPages()
+                }
+            }
+            c.addView(del, lp(22))
+        }
         detailHost.removeAllViews()
         detailHost.addView(ScrollView(this).apply {
             addView(c, ViewGroup.LayoutParams(-1, -2))
@@ -410,8 +450,9 @@ class SetActivity : Activity() {
             addView(label("Only for portraits with a clear person standing out:", 11.5f, Ink.textDim, "sans-serif"), lp(16))
             addView(glassButton("People cut-out · offline fill", false) { fillMode = PhotoPipeline.FillMode.OFFLINE; pickPhoto() }, lp(6))
             addView(glassButton("People cut-out · free AI fill (one-time download)", false) { fillMode = PhotoPipeline.FillMode.MIGAN; pickPhoto() }, lp(8))
-            if (PhotoPipeline.exists(this@SetActivity)) {
-                addView(glassButton("Open my photo wallpaper", false) { openDetail(myPhotoWp) }, lp(14))
+            val latest = creationWps().firstOrNull()
+            if (latest != null) {
+                addView(glassButton("Open my latest photo wallpaper", false) { openDetail(latest) }, lp(14))
             }
         })
         c.addView(sectionLabel("Metal Forge"))
@@ -484,7 +525,8 @@ class SetActivity : Activity() {
                     runOnUiThread { photoStatus?.text = step }
                 }
                 ok = true
-                "Done. $note Find it in Library or open it below."
+                try { Creations.archiveCurrent(this) } catch (e: Throwable) { }
+                "Done. $note It's kept in your Library."
             } catch (e: PhotoPipeline.Failure) {
                 e.message ?: "Couldn't make the wallpaper."
             } catch (e: Throwable) {
@@ -595,7 +637,8 @@ class SetActivity : Activity() {
      * Static mode: only the still is set (no live wallpaper), so Honor/MagicOS draws its normal rounded,
      * frosted glass cards, folders and dock over it.
      */
-    private fun applyStatic(service: Class<*>) {
+    private fun applyStatic(wp: Wp) {
+        val service = wp.service
         if (!busy.add("apply")) { toast("Still preparing the wallpaper - one moment."); return }
         Thread {
             var ok = true
@@ -604,6 +647,7 @@ class SetActivity : Activity() {
                 val dm = android.util.DisplayMetrics().also { windowManager.defaultDisplay.getRealMetrics(it) }
                 val w = minOf(dm.widthPixels, dm.heightPixels)
                 val h = maxOf(dm.widthPixels, dm.heightPixels)
+                wp.item?.let { Creations.activate(this, it) }
                 val bm = still(service, w, h)
                 WallpaperManager.getInstance(this).setBitmap(
                     bm, null, true, WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK
@@ -622,7 +666,8 @@ class SetActivity : Activity() {
      * Honor/MagicOS draws its glass cards and icon trays from the system's static wallpaper image, not from the live
      * wallpaper. So the matching still is saved as the static wallpaper first, then the live wallpaper is applied on top.
      */
-    private fun applyWallpaper(service: Class<*>) {
+    private fun applyWallpaper(wp: Wp) {
+        val service = wp.service
         if (!busy.add("apply")) { toast("Still preparing the wallpaper - one moment."); return }
         val token = ++launchToken
         Toast.makeText(this, "Preparing the wallpaper…", Toast.LENGTH_SHORT).show()
@@ -633,6 +678,7 @@ class SetActivity : Activity() {
                     val dm = android.util.DisplayMetrics().also { windowManager.defaultDisplay.getRealMetrics(it) }
                     val w = minOf(dm.widthPixels, dm.heightPixels)
                     val h = maxOf(dm.widthPixels, dm.heightPixels)
+                    wp.item?.let { Creations.activate(this, it) }
                     val bm = still(service, w, h)
                     WallpaperManager.getInstance(this).setBitmap(
                         bm, null, true, WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK
